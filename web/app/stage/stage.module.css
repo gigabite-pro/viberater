@@ -647,3 +647,32 @@
   font-weight: 800;
   opacity: 0.55;
 }
+.detailPhotos {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5em;
+  margin-top: 0.8em;
+}
+.detailPhotosOne {
+  grid-template-columns: 1fr;
+}
+.detailPhotos figure {
+  margin: 0;
+  background: #fff;
+  border: 2px solid var(--ink);
+  box-shadow: 3px 3px 0 var(--ink);
+  padding: 0.3em 0.3em 0.2em;
+}
+.detailPhotos img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  object-position: 50% 30%;
+}
+.detailPhotos figcaption {
+  font-weight: 800;
+  font-size: 0.8em;
+  text-align: center;
+  padding-top: 0.2em;
+}

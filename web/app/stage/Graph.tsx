@@ -9,9 +9,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import css from "./stage.module.css";
 
 export type GNode = { id: string; name: string; isCreator: boolean; hasVibe: boolean; tags: string[] };
-export type GLink = { source: string; target: string; kind: string; score?: number };
+/** `photo`: signed URL of the bump photo on this connection (kind "photo"), newest wins on a node. */
+export type GLink = { source: string; target: string; kind: string; score?: number; photo?: string | null; photoAt?: string | null };
 
-type SimNode = GNode & { x: number; y: number; vx: number; vy: number; born: number; deg: number; pinned: boolean };
+type SimNode = GNode & { x: number; y: number; vx: number; vy: number; born: number; deg: number; pinned: boolean; photo: string | null };
 type SimLink = GLink & { key: string; born: number };
 
 const PAPER = "#FAF7F0";
@@ -38,7 +39,9 @@ const KIND_LABEL: Record<string, string> = {
 const linkKey = (l: GLink) => `${l.kind}:${[l.source, l.target].sort().join(":")}`;
 const easeOutBack = (t: number) => 1 + 2.2 * Math.pow(t - 1, 3) + 1.2 * Math.pow(t - 1, 2);
 const clamp01 = (t: number) => Math.max(0, Math.min(1, t));
-const radius = (n: { isCreator: boolean; deg: number }) => (n.isCreator ? 26 : 9 + Math.min(6, n.deg * 0.6));
+// People with a bump photo get a bigger circle with their photo in it.
+const radius = (n: { isCreator: boolean; deg: number; photo?: string | null }) =>
+  n.isCreator ? 26 : n.photo ? 24 : 9 + Math.min(6, n.deg * 0.6);
 
 export default function Graph({
   nodes,
@@ -68,6 +71,7 @@ export default function Graph({
     follow: false,
     lastUser: -Infinity,
     zoomBy: null as ((f: number) => void) | null,
+    images: new Map<string, HTMLImageElement>(),
     /** Simulation steps still to run fast-forward (first load: show a settled layout at once). */
     prewarm: 0,
   });
@@ -110,6 +114,7 @@ export default function Graph({
         born: s.first ? now - 10_000 : now,
         deg: 0,
         pinned: false,
+        photo: null,
       });
       added++;
     }
@@ -130,6 +135,24 @@ export default function Graph({
     for (const l of s.links.values()) {
       s.nodes.get(l.source)!.deg++;
       s.nodes.get(l.target)!.deg++;
+    }
+    // Each person's newest bump photo becomes their circle (creators keep their star).
+    const newest = new Map<string, { url: string; at: string }>();
+    for (const l of s.links.values()) {
+      if (!l.photo) continue;
+      for (const id of [l.source, l.target]) {
+        const cur = newest.get(id);
+        if (!cur || (l.photoAt ?? "") > cur.at) newest.set(id, { url: l.photo, at: l.photoAt ?? "" });
+      }
+    }
+    for (const n of s.nodes.values()) {
+      n.photo = n.isCreator ? null : (newest.get(n.id)?.url ?? null);
+      if (n.photo && !s.images.has(n.photo)) {
+        const img = new Image();
+        img.decoding = "async";
+        img.src = n.photo;
+        s.images.set(n.photo, img);
+      }
     }
     if (added) s.heat = Math.max(s.heat, s.first ? 1 : 0.6);
     if (s.first && nodes.length) s.prewarm = 300;
@@ -486,13 +509,6 @@ export default function Graph({
         else if (l.kind === "calendar" || l.kind === "qr") line(INK, 2.5, 0.55, l.kind === "calendar" ? [6, 6] : []);
         else if (touching) line(l.kind === "stan" ? TOMATO : INK, 2, 0.7);
         else line(l.kind === "stan" ? TOMATO : INK, 1, l.kind === "stan" ? 0.1 : 0.08);
-        if (l.kind === "photo" && t === 1 && !dim) {
-          ctx.globalAlpha = 1;
-          ctx.font = `${Math.round(18 * nsc)}px system-ui, sans-serif`;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText("📸", (ax + bx) / 2, (ay + by) / 2);
-        }
         ctx.restore();
       }
 
@@ -532,11 +548,27 @@ export default function Graph({
         ctx.beginPath();
         ctx.arc(x + off, y + off, r, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = n.isCreator ? TOMATO : n.hasVibe ? SUN : PAPER;
+        const img = n.photo ? s.images.get(n.photo) : undefined;
+        if (img && img.complete && img.naturalWidth) {
+          // Square crop from the upper-middle of the photo (selfies: faces sit high).
+          const iw = img.naturalWidth;
+          const ih = img.naturalHeight;
+          const side = Math.min(iw, ih);
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.clip();
+          ctx.drawImage(img, (iw - side) / 2, (ih - side) * 0.3, side, side, x - r, y - r, r * 2, r * 2);
+          ctx.restore();
+        } else {
+          ctx.fillStyle = n.isCreator ? TOMATO : n.hasVibe || n.photo ? SUN : PAPER;
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.lineWidth = 2.5;
+        ctx.lineWidth = n.photo ? 3 : 2.5;
         ctx.strokeStyle = INK;
         ctx.stroke();
         if (n.id === s.selected || n.id === s.hover) {
@@ -630,7 +662,11 @@ export default function Graph({
       .map(([id, kind]) => ({ id, kind, name: byId.get(id)!.name, isCreator: byId.get(id)!.isCreator }))
       .sort((a, b) => (KIND_RANK[b.kind] ?? 0) - (KIND_RANK[a.kind] ?? 0) || a.name.localeCompare(b.name));
     const irl = people.filter((p) => STRONG.has(p.kind)).length;
-    return { node, people, irl };
+    const photos = links
+      .filter((l) => l.photo && (l.source === selected || l.target === selected))
+      .map((l) => ({ url: l.photo!, at: l.photoAt ?? "", with: byId.get(l.source === selected ? l.target : l.source)?.name ?? "someone" }))
+      .sort((a, b) => b.at.localeCompare(a.at));
+    return { node, people, irl, photos };
   }, [selected, nodes, links]);
 
   return (
@@ -649,6 +685,17 @@ export default function Graph({
             <div className={css.detailTags}>
               {detail.node.tags.map((t) => (
                 <span key={t}>{t.replace(/-/g, " ")}</span>
+              ))}
+            </div>
+          ) : null}
+          {detail.photos.length ? (
+            <div className={`${css.detailPhotos} ${detail.photos.length === 1 ? css.detailPhotosOne : ""}`}>
+              {detail.photos.slice(0, 8).map((p) => (
+                <figure key={p.url}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={p.url} alt={`${detail.node.name} with ${p.with}`} />
+                  <figcaption>with {p.with}</figcaption>
+                </figure>
               ))}
             </div>
           ) : null}

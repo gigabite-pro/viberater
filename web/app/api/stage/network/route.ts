@@ -4,12 +4,13 @@
 import { NextResponse } from "next/server";
 import { sql } from "@/lib/db";
 import { firstName, handler } from "@/lib/http";
+import { edgePhotoUrl } from "@/lib/photos";
 
 export const dynamic = "force-dynamic";
 
 type Row = {
   nodes: { id: string; name: string; is_creator: boolean; has_vibe: boolean; tags: string[] | null }[] | null;
-  edges: { a: string; b: string; source: string }[] | null;
+  edges: { a: string; b: string; source: string; photo_v: number; photo_at: string | null }[] | null;
   intros: { requester: string; target: string; score: number }[] | null;
   users: number;
   edge_count: number;
@@ -40,12 +41,13 @@ export const GET = handler(async () => {
   const visible = (await hasStageHidden()) ? sql`(u.is_creator or not u.stage_hidden)` : sql`true`;
   const [row] = await sql<Row[]>`
     with vis as (select u.id, u.is_creator, u.created_at from users u where ${visible}),
-    vedges as (select e.a, e.b, e.source, e.created_at from edges e
+    vedges as (select e.a, e.b, e.source, e.created_at, e.photo_v, e.photo_at from edges e
                 where e.a in (select id from vis) and e.b in (select id from vis)),
     vintros as (select i.requester, i.target, i.score, i.updated_at from intros i
                  where i.state = 'INTRO_SENT'
                    and i.requester in (select id from vis) and i.target in (select id from vis)),
-    recent as (select a, b, source from vedges order by created_at desc limit ${RECENT_EDGES}),
+    recent as (select a, b, source, photo_v, photo_at from vedges
+                order by greatest(created_at, coalesce(photo_at, created_at)) desc limit ${RECENT_EDGES}),
     ids as (
       select id from vis where is_creator
       union select a from recent
@@ -57,7 +59,8 @@ export const GET = handler(async () => {
       (select json_agg(json_build_object('id', u.id, 'name', u.name, 'is_creator', u.is_creator,
                                          'has_vibe', u.vibe is not null, 'tags', u.tags))
          from users u join shown s on s.id = u.id) as nodes,
-      (select json_agg(json_build_object('a', r.a, 'b', r.b, 'source', r.source)) from recent r
+      (select json_agg(json_build_object('a', r.a, 'b', r.b, 'source', r.source,
+                                         'photo_v', r.photo_v, 'photo_at', r.photo_at)) from recent r
         where r.a in (select id from shown) and r.b in (select id from shown)) as edges,
       (select json_agg(json_build_object('requester', i.requester, 'target', i.target, 'score', i.score))
          from (select requester, target, score from vintros order by updated_at desc limit ${RECENT_EDGES}) i
@@ -74,7 +77,12 @@ export const GET = handler(async () => {
       tags: (n.tags ?? []).slice(0, 3),
     })),
     links: [
-      ...(row.edges ?? []).map((l) => ({ source: l.a, target: l.b, kind: l.source })),
+      // A connection with a bump photo is drawn as a photo link, and the projector shows the picture.
+      ...(row.edges ?? []).map((l) =>
+        l.photo_v > 0
+          ? { source: l.a, target: l.b, kind: "photo", photo: edgePhotoUrl(l.a, l.b, l.photo_v), photoAt: l.photo_at }
+          : { source: l.a, target: l.b, kind: l.source },
+      ),
       ...(row.intros ?? []).map((i) => ({ source: i.requester, target: i.target, kind: "intro", score: i.score })),
     ],
     stats: { users: row.users, edges: row.edge_count, intros: row.intro_count },
