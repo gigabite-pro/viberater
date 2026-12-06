@@ -1,0 +1,10 @@
+{
+  "name": "nearby-interaction",
+  "version": "0.1.0",
+  "description": "Apple Nearby Interaction (UWB) for Find My Vibe-Rater: precise distance + direction between two iPhones.",
+  "main": "index.ts",
+  "license": "MIT",
+  "author": "viberater",
+  "homepage": "https://github.com/gigabite-pro/viberater",
+  "private": true
+}

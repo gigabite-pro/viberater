@@ -1,0 +1,72 @@
+{
+  "expo": {
+    "name": "Vibe-Rater",
+    "slug": "viberater",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/icon.png",
+    "scheme": "viberater",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "icon": "./assets/expo.icon",
+      "bundleIdentifier": "app.viberater.dev",
+      "supportsTablet": false,
+      "infoPlist": {
+        "NSMotionUsageDescription": "Vibe-Rater feels the bump when you tap phones with someone.",
+        "NSLocationWhenInUseUsageDescription": "Your rough location makes sure bumps only pair with people in the same room.",
+        "NSNearbyInteractionUsageDescription": "Find My Vibe-Rater uses your iPhone's ultra-wideband chip to point you to the person you're looking for, to within a few centimetres.",
+        "NSCameraUsageDescription": "Vibe-Rater uses the camera for your bump photo, and to help point you to someone in Find My Vibe-Rater."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#FAF7F0",
+        "foregroundImage": "./assets/images/android-icon-foreground.png",
+        "backgroundImage": "./assets/images/android-icon-background.png",
+        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "app.viberater.dev"
+    },
+    "web": {
+      "favicon": "./assets/images/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#FAF7F0",
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 76
+        }
+      ],
+      "expo-secure-store",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Your rough location makes sure bumps only pair with people in the same room."
+        }
+      ],
+      [
+        "expo-sensors",
+        {
+          "motionPermission": "Vibe-Rater feels the bump when you tap phones with someone."
+        }
+      ],
+      "expo-asset",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Pick a profile photo so people you meet know who to look for.",
+          "cameraPermission": "Snap a profile photo so people you meet know who to look for."
+        }
+      ],
+      "expo-audio"
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    }
+  }
+}
