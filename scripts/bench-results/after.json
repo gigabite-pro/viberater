@@ -1,0 +1,218 @@
+{
+  "at": "2026-12-06T00:54:33.454Z",
+  "base": "http://localhost:3100",
+  "n": 40,
+  "c": 8,
+  "results": [
+    {
+      "name": "graph · typical (12 friends + creator)",
+      "n": 40,
+      "errors": 0,
+      "p50": 24,
+      "p95": 68.1,
+      "p99": 71.1,
+      "max": 71.1,
+      "kb": 12.4
+    },
+    {
+      "name": "graph · peer (12 friends, no creator)",
+      "n": 40,
+      "errors": 0,
+      "p50": 25.5,
+      "p95": 40.4,
+      "p99": 41.5,
+      "max": 41.5,
+      "kb": 15.4
+    },
+    {
+      "name": "graph · newbie (fewest friends)",
+      "n": 40,
+      "errors": 0,
+      "p50": 21.2,
+      "p95": 27.1,
+      "p99": 27.4,
+      "max": 27.4,
+      "kb": 12.5
+    },
+    {
+      "name": "graph · hub (max-degree person)",
+      "n": 13,
+      "errors": 0,
+      "p50": 27.3,
+      "p95": 34.7,
+      "p99": 34.7,
+      "max": 34.7,
+      "kb": 123.1
+    },
+    {
+      "name": "graph · creator (18k fans)",
+      "n": 6,
+      "errors": 0,
+      "p50": 44.6,
+      "p95": 48.1,
+      "p99": 48.1,
+      "max": 48.1,
+      "kb": 125.3
+    },
+    {
+      "name": "events · checked in (5k room)",
+      "n": 40,
+      "errors": 0,
+      "p50": 385.4,
+      "p95": 497.1,
+      "p99": 500.7,
+      "max": 500.7,
+      "kb": 15.3
+    },
+    {
+      "name": "events · not checked in",
+      "n": 40,
+      "errors": 0,
+      "p50": 13.2,
+      "p95": 22.3,
+      "p99": 22.4,
+      "max": 22.4,
+      "kb": 0.3
+    },
+    {
+      "name": "me",
+      "n": 40,
+      "errors": 0,
+      "p50": 10.9,
+      "p95": 16,
+      "p99": 16.5,
+      "max": 16.5,
+      "kb": 0.5
+    },
+    {
+      "name": "stage · feed (after=last-100)",
+      "n": 40,
+      "errors": 0,
+      "p50": 10.5,
+      "p95": 15.1,
+      "p99": 16,
+      "max": 16,
+      "kb": 22.2
+    },
+    {
+      "name": "stage · recent",
+      "n": 40,
+      "errors": 0,
+      "p50": 8,
+      "p95": 11.9,
+      "p99": 12.8,
+      "max": 12.8,
+      "kb": 10.5
+    },
+    {
+      "name": "stage · network",
+      "n": 6,
+      "errors": 0,
+      "p50": 75,
+      "p95": 77.2,
+      "p99": 77.2,
+      "max": 77.2,
+      "kb": 411.9
+    },
+    {
+      "name": "stage · graph",
+      "n": 6,
+      "errors": 0,
+      "p50": 77.1,
+      "p95": 90.4,
+      "p99": 90.4,
+      "max": 90.4,
+      "kb": 411.9
+    },
+    {
+      "name": "creator page (dashboard + DNA)",
+      "n": 3,
+      "errors": 0,
+      "p50": 148.1,
+      "p95": 1386.3,
+      "p99": 1386.3,
+      "max": 1386.3,
+      "kb": 580.4
+    },
+    {
+      "name": "bump · paired (2 phones)",
+      "n": 40,
+      "errors": 0,
+      "p50": 222.2,
+      "p95": 226.3,
+      "p99": 227.1,
+      "max": 227.1,
+      "kb": 0.2
+    },
+    {
+      "name": "profile upload",
+      "n": 40,
+      "errors": 0,
+      "p50": 18.9,
+      "p95": 27.6,
+      "p99": 28.8,
+      "max": 28.8,
+      "kb": 0.3
+    },
+    {
+      "name": "checkin · 5k room",
+      "n": 13,
+      "errors": 0,
+      "p50": 106.3,
+      "p95": 174.8,
+      "p99": 174.8,
+      "max": 174.8,
+      "kb": 14.2
+    },
+    {
+      "name": "join (new user)",
+      "n": 40,
+      "errors": 0,
+      "p50": 34.5,
+      "p95": 53.3,
+      "p99": 53.7,
+      "max": 53.7,
+      "kb": 0.1
+    },
+    {
+      "name": "stan webhook (new lead)",
+      "n": 40,
+      "errors": 0,
+      "p50": 55.7,
+      "p95": 83.1,
+      "p99": 84.5,
+      "max": 84.5,
+      "kb": 0
+    },
+    {
+      "name": "intro request",
+      "n": 13,
+      "errors": 0,
+      "p50": 19.6,
+      "p95": 27.9,
+      "p99": 27.9,
+      "max": 27.9,
+      "kb": 0.1
+    },
+    {
+      "name": "soak 100 phones · graph",
+      "n": 536,
+      "errors": 0,
+      "p50": 1821.9,
+      "p95": 6128.3,
+      "p99": 7056.8,
+      "max": 7854.6,
+      "kb": 0
+    },
+    {
+      "name": "soak 100 phones · events",
+      "n": 396,
+      "errors": 0,
+      "p50": 1442.4,
+      "p95": 4891.9,
+      "p99": 5971.4,
+      "max": 6783.8,
+      "kb": 0
+    }
+  ]
+}
