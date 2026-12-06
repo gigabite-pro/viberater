@@ -1,0 +1,16 @@
+node_modules/
+.env
+.env*.local
+.next/
+.expo/
+dist/
+build/
+*.log
+.DS_Store
+.vercel
+ios/
+android/
+expo-go-qr.png
+*.local.txt
+.next-prod/
+.next-load*/

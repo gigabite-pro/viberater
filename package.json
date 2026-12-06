@@ -1,0 +1,22 @@
+{
+  "name": "viberater",
+  "private": true,
+  "workspaces": [
+    "shared",
+    "web"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w web",
+    "build": "npm run build -w web",
+    "test": "npm test -w @viberater/shared",
+    "typecheck": "npm run typecheck -w @viberater/shared && npm run typecheck -w web",
+    "db:up": "docker run -d --name viberater-db -e POSTGRES_PASSWORD=postgres -p 54329:5432 pgvector/pgvector:pg16",
+    "db:migrate": "for f in supabase/migrations/*.sql supabase/seed.sql; do [ -f \"$f\" ] && psql postgres://postgres:postgres@localhost:54329/postgres -v ON_ERROR_STOP=1 -f \"$f\"; done",
+    "db:push": "tsx scripts/migrate.mts",
+    "seed": "tsx scripts/seed.ts",
+    "e2e": "tsx scripts/e2e.mts"
+  },
+  "devDependencies": {
+    "tsx": "^4.20.3"
+  }
+}
