@@ -43,11 +43,13 @@ export interface AudienceDNA {
 }
 
 type Stats = Omit<AudienceDNA, "ideas" | "ideasFrom">;
+export type AudienceStats = Stats;
 
 const fansCte = (creatorId: string) => sql`
   select u.id, u.tags, u.vibe from fans_of(${creatorId}) ff join users u on u.id = ff.id where u.id <> ${creatorId}`;
 
-async function audienceStats(creatorId: string): Promise<Stats | null> {
+/** Uncached SQL aggregates (no LLM). Used by Audience DNA and the Stanley integration (lib/stanley.ts). */
+export async function audienceStats(creatorId: string): Promise<Stats | null> {
   const [creator] = await sql<{ name: string }[]>`select name from users where id = ${creatorId}`;
   if (!creator) return null;
 

@@ -4,6 +4,9 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { audienceDNA, MIN_AUDIENCE } from "@/lib/audience";
 import { addDemoCrowd, createEvent, creatorDashboard, endEvent, setPerk, STAN_HQ } from "@/lib/events";
+import { createPods } from "@/lib/pods";
+import { briefingToken, contentIdeas, publicBase, stanleyBriefing, stanleyKey } from "@/lib/stanley";
+import { CopyButton } from "./CopyButton";
 
 export const dynamic = "force-dynamic";
 
@@ -57,6 +60,17 @@ export default async function Creator({ searchParams }: { searchParams: Promise<
     if (!ok(String(form.get("key")))) return;
     const n = await addDemoCrowd(String(form.get("lure")));
     back(`${n} demo people checked in.`);
+  }
+  async function podTime(form: FormData) {
+    "use server";
+    if (!ok(String(form.get("key")))) return;
+    try {
+      const r = await createPods(String(form.get("lure")));
+      back(`🎨 Pod time! ${r.people} people in ${r.pods} colour pods (round ${r.round}). Phones are flashing.`);
+    } catch (e) {
+      if (e && typeof e === "object" && "digest" in e) throw e; // let redirect() through
+      back("Need at least 2 people checked in for pods.");
+    }
   }
   async function perk(form: FormData) {
     "use server";
@@ -124,6 +138,8 @@ export default async function Creator({ searchParams }: { searchParams: Promise<
               <button type="submit" style={btn("#fff")}>Save perk</button>
             </form>
             <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+              <form action={podTime}><input type="hidden" name="key" value={key} /><input type="hidden" name="lure" value={l.id} />
+                <button type="submit" style={btn(tomato, "#fff")}>🎨 Pod time!</button></form>
               <form action={crowd}><input type="hidden" name="key" value={key} /><input type="hidden" name="lure" value={l.id} />
                 <button type="submit" style={btn(sun)}>Add demo crowd</button></form>
               <form action={end}><input type="hidden" name="key" value={key} /><input type="hidden" name="lure" value={l.id} />
@@ -137,6 +153,16 @@ export default async function Creator({ searchParams }: { searchParams: Promise<
         {creators.map((c) => (
           <Suspense key={c.id} fallback={<div style={{ ...box, opacity: 0.6 }}>Reading {c.name}&apos;s audience…</div>}>
             <AudienceSection creatorId={c.id} />
+          </Suspense>
+        ))}
+
+        <h2 style={{ margin: "12px 0 0" }}>Connect Stanley 🤖</h2>
+        <p style={{ margin: 0, opacity: 0.6 }}>
+          Give Stan&apos;s AI Head of Content your audience&apos;s vibes, so its posts and product ideas fit what your fans are into. Aggregates only.
+        </p>
+        {creators.map((c) => (
+          <Suspense key={c.id} fallback={<div style={{ ...box, opacity: 0.6 }}>Writing {c.name}&apos;s Stanley briefing…</div>}>
+            <StanleySection creatorId={c.id} />
           </Suspense>
         ))}
       </div>
@@ -201,6 +227,83 @@ async function AudienceSection({ creatorId }: { creatorId: string }) {
             <div style={{ fontSize: 14, opacity: 0.75 }}>{idea.why}</div>
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+async function StanleySection({ creatorId }: { creatorId: string }) {
+  const [ideas, briefing] = await Promise.all([
+    contentIdeas(creatorId).catch(() => null),
+    stanleyBriefing(creatorId).catch(() => null),
+  ]);
+  if (!ideas || !briefing) return <div style={{ ...box, opacity: 0.6 }}>Couldn&apos;t build the Stanley briefing right now.</div>;
+  const base = process.env.PUBLIC_URL?.replace(/\/$/, "") || publicBase();
+  const apiKey = stanleyKey(creatorId);
+  const link = `${base}/api/stanley/briefing?t=${briefingToken(creatorId)}`;
+  const small = { ...btn("#fff"), padding: "6px 12px", fontSize: 14, boxShadow: `2px 2px 0 ${ink}` };
+  const code = { fontFamily: "ui-monospace, monospace", fontSize: 13, background: paper, border: `2px solid ${ink}`, borderRadius: 8, padding: "6px 8px", wordBreak: "break-all" as const };
+  const pct = (x: number) => `${Math.round(x * 100)}%`;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      {ideas.contentIdeas.length > 0 ? (
+        <>
+          <div style={{ fontWeight: 900, fontSize: 18 }}>
+            {ideas.creator.name}: post this week{" "}
+            <span style={{ fontWeight: 400, fontSize: 14, opacity: 0.55 }}>{ideas.ideasFrom === "llm" ? "· AI-suggested" : "· from your numbers"}</span>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
+            {ideas.contentIdeas.map((i) => (
+              <div key={i.hook} style={{ ...box, padding: 14, display: "flex", flexDirection: "column", gap: 6 }}>
+                <span style={{ fontSize: 12, fontWeight: 800, textTransform: "uppercase", opacity: 0.6 }}>{i.format}</span>
+                <div style={{ fontWeight: 900, fontSize: 17, lineHeight: 1.2 }}>{i.hook}</div>
+                <div style={{ fontSize: 14, opacity: 0.75 }}>{i.why}</div>
+                <div style={{ fontSize: 13, fontWeight: 700, color: tomato }}>
+                  For {i.audience.toLowerCase()}{i.audienceShare !== null && i.audienceShare < 1 ? ` (${pct(i.audienceShare)})` : ""}
+                </div>
+                <div style={{ fontSize: 13, opacity: 0.65 }}>On Stan: {i.stanTieIn}</div>
+              </div>
+            ))}
+          </div>
+        </>
+      ) : (
+        <div style={{ ...box, opacity: 0.7 }}>
+          <b>{ideas.creator.name}</b>: content ideas unlock once a few fans have synced their vibes.
+        </div>
+      )}
+
+      <div style={{ ...box, display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={{ fontWeight: 900, fontSize: 18 }}>Hook up Stanley</div>
+        <div>
+          <b>1. Give Stanley the briefing.</b> Text it to Stanley, or save it to Stanley&apos;s Brain (Sources / files).
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+            <CopyButton text={briefing} label="Copy briefing" style={small} />
+            <a href={`${link}&download=1`} style={{ ...small, textDecoration: "none", color: ink }}>Download .md</a>
+            <CopyButton text={link} label="Copy 7-day link" style={small} />
+          </div>
+        </div>
+        <details>
+          <summary style={{ cursor: "pointer", fontWeight: 700 }}>2. Live connection (MCP / API): show my key</summary>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8, fontSize: 14 }}>
+            <div>Your key (private; treat it like a password):</div>
+            <div style={code}>{apiKey}</div>
+            <div>MCP server, for any assistant that takes a URL only:</div>
+            <div style={code}>{`${base}/api/mcp/${apiKey}`}</div>
+            <div>
+              Or <span style={code}>{`${base}/api/mcp`}</span> with header <span style={code}>Authorization: Bearer {"<key>"}</span>.
+              Tools: get_audience_vibes, get_content_ideas, get_stanley_briefing. REST + OpenAPI:{" "}
+              <a href={`${base}/api/stanley/openapi.json`} style={{ color: ink }}>/api/stanley/openapi.json</a>
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <CopyButton text={`${base}/api/mcp/${apiKey}`} label="Copy MCP URL" style={small} />
+              <CopyButton text={apiKey} label="Copy key" style={small} />
+            </div>
+          </div>
+        </details>
+        <details>
+          <summary style={{ cursor: "pointer", fontWeight: 700 }}>Preview the briefing</summary>
+          <pre style={{ ...code, whiteSpace: "pre-wrap", marginTop: 8, maxHeight: 320, overflow: "auto" }}>{briefing}</pre>
+        </details>
       </div>
     </div>
   );
