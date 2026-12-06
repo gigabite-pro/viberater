@@ -623,3 +623,9 @@ The copy button is `web/app/creator/CopyButton.tsx`.
   - No 64-hex hashes appear in any output.
 - Ideas: 5 content + 3 product ideas from the LLM; the template fallback was checked separately.
 - MCP, with the official `@modelcontextprotocol/sdk` 1.32 client over both header and URL-key auth: initialize, tools/list, all three tools/call, resources/read, unknown tool → error, forged key → rejected, raw 401 with `WWW-Authenticate`, GET → 405.
+
+## 28. Your real Spotify + Hevy in the demo profile (Sat night)
+- `web/lib/demo.ts` item order is now: YouTube channels → **Spotify top artists** (medium_term, via Composio; key `spotify:artist:<artistKey(name)>`, same as the phone) → **real Hevy** (if `users.hevy_username`, migration 0019) → simulated items (minus the simulated Hevy when real Hevy exists). `scripts/demo-me.ts` feeds artists + channels to the LLM. The server's `/api/me` `demoItemNames` uses the same list, so a prod rebuild is needed whenever its shape changes.
+- Spotify "recently played" fails (Composio's Spotify auth lacks `user-read-recently-played`); short_term top tracks were empty; medium_term works.
+- Hevy without Pro: only the public workout count is readable (`hevy.com/user/<u>` → `__NEXT_DATA__` metadata `workout_count`), bucketed into `hevy:workouts:10+|50+|100+|250+`. Workouts/splits need Hevy login or a Pro API key.
+- Vaibhav after the rebuild: 69 items, 13 strong interests; shares Drake/PARTYNEXTDOOR (Megan), Diljit Dosanjh + Karan Aujla (Lauren), Diljit (Rachel), PARTYNEXTDOOR (Sofia).

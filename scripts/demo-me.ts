@@ -31,10 +31,11 @@ async function main() {
 
   const items: { key: string; name: string }[] = await demo.demoItems(userId);
   const channels = items.filter((i) => i.key.startsWith("yt:channel:"));
-  console.log(`youtube channels: ${channels.length} | simulated items: ${items.length - channels.length}`);
+  const artists = items.filter((i) => i.key.startsWith("spotify:artist:"));
+  console.log(`youtube channels: ${channels.length} | spotify artists: ${artists.length} | simulated items: ${items.length - channels.length - artists.length}`);
 
-  const modelPicks = channels.length
-    ? await llm.extractInterests({ artists: [], channels: channels.map((c) => ({ name: c.name })) })
+  const modelPicks = channels.length || artists.length
+    ? await llm.extractInterests({ artists: artists.map((a) => ({ name: a.name })), channels: channels.map((c) => ({ name: c.name })) })
     : [];
   let receiptPicks = [];
   try {

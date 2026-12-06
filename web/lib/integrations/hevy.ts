@@ -98,3 +98,29 @@ export async function fetchHevy(apiKey: string | undefined): Promise<ExtraSource
   }
   return { ...mapHevy(workouts), placeholder: false };
 }
+
+const HEVY_USERNAME = /^[A-Za-z0-9_.-]{2,40}$/;
+
+/**
+ * Logged-out Hevy profile: the only workout data Hevy shows publicly is the total count
+ * (hevy.com/user/<u>, in the page's __NEXT_DATA__ metadata). Bucketed so similar lifters match.
+ */
+export async function fetchHevyPublic(username: string): Promise<{ count: number; item: { key: string; name: string } } | null> {
+  if (!HEVY_USERNAME.test(username)) return null;
+  try {
+    const res = await fetch(`https://hevy.com/user/${encodeURIComponent(username)}`, {
+      headers: { "user-agent": "Mozilla/5.0 (Vibe-Rater)", accept: "text/html" },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return null;
+    const html = await res.text();
+    const m = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+    const count = Number(m ? JSON.parse(m[1])?.props?.pageProps?.metadata?.workout_count : NaN);
+    if (!Number.isFinite(count) || count <= 0) return null;
+    const bucket = count >= 250 ? "250+" : count >= 100 ? "100+" : count >= 50 ? "50+" : count >= 10 ? "10+" : null;
+    if (!bucket) return null;
+    return { count, item: { key: `hevy:workouts:${bucket}`, name: `${bucket} workouts on Hevy` } };
+  } catch {
+    return null;
+  }
+}
