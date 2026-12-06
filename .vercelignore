@@ -1,0 +1,12 @@
+# Vercel CLI uploads: only the web app, the shared package and the root workspace files.
+# (Secrets in web/.env.local and the local .next-* builds must never be uploaded.)
+/*
+!/web
+!/shared
+!/package.json
+!/package-lock.json
+**/node_modules
+**/.env*
+**/*.local*
+web/.next*
+web/tsconfig.tsbuildinfo

@@ -15,7 +15,8 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
-const CHAT_DB = join(homedir(), "Library", "Messages", "chat.db");
+// IMESSAGE_CHAT_DB points the reader at another file (tests use a fake chat.db).
+const CHAT_DB = process.env.IMESSAGE_CHAT_DB || join(homedir(), "Library", "Messages", "chat.db");
 
 export function imessageEnabled(): boolean {
   return process.env.IMESSAGE_ENABLED === "1" && process.platform === "darwin";
@@ -51,7 +52,7 @@ const SEND_SCRIPT = [
 const recentOutbound = new Map<string, number>();
 const ECHO_WINDOW_MS = 5 * 60_000;
 
-function isEcho(text: string): boolean {
+export function isEcho(text: string): boolean {
   const now = Date.now();
   for (const [body, at] of recentOutbound) if (now - at > ECHO_WINDOW_MS) recentOutbound.delete(body);
   return recentOutbound.has(text.trim());
@@ -62,6 +63,27 @@ export async function sendIMessage(to: string, body: string): Promise<void> {
   const args = SEND_SCRIPT.flatMap((line) => ["-e", line]);
   recentOutbound.set(body.trim(), Date.now());
   await run("/usr/bin/osascript", [...args, "--", to, body], { timeout: 15_000 });
+}
+
+export interface SendFailure {
+  /** Short code, safe to log and send to the server (never the number or the text). */
+  code: string;
+  /** This number can't be reached over iMessage: retrying won't help. */
+  permanent: boolean;
+  /** The Mac can't send anything right now (permission, signed out): not this message's fault. */
+  relayFault: boolean;
+}
+
+/** Turns an osascript failure into a code. Reads only stderr: err.message also holds the
+ *  command line, which includes the number and the text. */
+export function classifySendError(err: unknown): SendFailure {
+  const e = (err ?? {}) as { killed?: boolean; signal?: string | null; stderr?: unknown };
+  const stderr = typeof e.stderr === "string" ? e.stderr : "";
+  if (e.killed || e.signal) return { code: "timeout", permanent: false, relayFault: false };
+  if (/-1743|not allowed to send/i.test(stderr)) return { code: "automation_denied", permanent: false, relayFault: true };
+  if (/No enabled iMessage account/i.test(stderr)) return { code: "no_imessage_account", permanent: false, relayFault: true };
+  if (/-1728|-1700|Can.t get participant|Can.t get buddy/i.test(stderr)) return { code: "not_imessage", permanent: true, relayFault: false };
+  return { code: "osascript_error", permanent: false, relayFault: false };
 }
 
 // ---------------------------------------------------------------- health
@@ -112,9 +134,53 @@ export async function imessageStatus(): Promise<IMessageStatus> {
 
 interface InboundRow {
   ROWID: number;
+  guid: string | null;
   handle: string;
   text: string | null;
   body_hex: string | null;
+  date: number | null;
+}
+
+export interface InboundMessage {
+  rowId: number;
+  /** chat.db's own message id (stable; used to dedupe on the server). */
+  guid: string | null;
+  from: string;
+  /** null when the row has no readable text (attachments, reactions). */
+  text: string | null;
+  /** Unix ms, when chat.db has it. */
+  at: number | null;
+}
+
+/** Newest message ROWID in chat.db (throws without Full Disk Access). */
+export async function latestRowId(): Promise<number> {
+  const [row] = await query<{ max: number | null }>("SELECT MAX(ROWID) AS max FROM message");
+  return row?.max ?? 0;
+}
+
+// chat.db dates: nanoseconds (older macOS: seconds) since 2001-01-01.
+const APPLE_EPOCH_MS = Date.UTC(2001, 0, 1);
+function appleDateMs(d: number | null): number | null {
+  if (!d) return null;
+  return APPLE_EPOCH_MS + (d > 1e12 ? d / 1e6 : d * 1000);
+}
+
+/** Inbound (not from me) messages after `afterRowId`, oldest first. Reads only the sender
+ *  handle, text and date of those rows. */
+export async function readInboundSince(afterRowId: number, limit = 50): Promise<InboundMessage[]> {
+  const rows = await query<InboundRow>(
+    `SELECT m.ROWID, m.guid, h.id AS handle, m.text, hex(m.attributedBody) AS body_hex, m.date
+       FROM message m JOIN handle h ON h.ROWID = m.handle_id
+      WHERE m.ROWID > ${Math.trunc(Number(afterRowId))} AND m.is_from_me = 0
+      ORDER BY m.ROWID ASC LIMIT ${Math.trunc(Number(limit))}`,
+  );
+  return rows.map((r) => ({
+    rowId: r.ROWID,
+    guid: r.guid,
+    from: r.handle,
+    text: r.text ?? (r.body_hex ? decodeAttributedBody(r.body_hex) : null),
+    at: appleDateMs(r.date),
+  }));
 }
 
 async function query<T>(sql: string): Promise<T[]> {
@@ -170,21 +236,13 @@ export function startIMessagePoller(onMessage: (from: string, text: string) => P
     polling = true;
     try {
       if (lastRowId === null) {
-        const [row] = await query<{ max: number | null }>("SELECT MAX(ROWID) AS max FROM message");
-        lastRowId = row?.max ?? 0;
+        lastRowId = await latestRowId();
         console.log("imessage: watching for replies (chat.db readable)");
         return;
       }
-      const rows = await query<InboundRow>(
-        `SELECT m.ROWID, h.id AS handle, m.text, hex(m.attributedBody) AS body_hex
-           FROM message m JOIN handle h ON h.ROWID = m.handle_id
-          WHERE m.ROWID > ${Number(lastRowId)} AND m.is_from_me = 0
-          ORDER BY m.ROWID ASC LIMIT 50`,
-      );
-      for (const r of rows) {
-        lastRowId = Math.max(lastRowId ?? 0, r.ROWID);
-        const text = r.text ?? (r.body_hex ? decodeAttributedBody(r.body_hex) : null);
-        if (text && !isEcho(text)) await onMessage(r.handle, text);
+      for (const m of await readInboundSince(lastRowId)) {
+        lastRowId = Math.max(lastRowId ?? 0, m.rowId);
+        if (m.text && !isEcho(m.text)) await onMessage(m.from, m.text);
       }
     } catch (err) {
       // Most likely missing Full Disk Access. Warn at most once a minute, never message contents.
