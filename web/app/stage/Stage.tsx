@@ -59,6 +59,15 @@ export default function Stage() {
   const graphTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const graphBusy = useRef(false);
   const graphDirty = useRef(false);
+  // First signed URL seen per photo, reused (R2 links are valid 6h) so polls don't re-download.
+  const photoUrls = useRef(new Map<string, { url: string; at: number }>());
+  const stableUrl = useCallback((id: string, url: string | null | undefined): string | null => {
+    if (!url) return null;
+    const hit = photoUrls.current.get(id);
+    if (hit && Date.now() - hit.at < 4 * 3600_000) return hit.url;
+    photoUrls.current.set(id, { url, at: Date.now() });
+    return url;
+  }, []);
 
   const ctx = useCallback((): Ctx => {
     const byId = new Map(graphRef.current.nodes.map((n) => [n.id, n.name]));
@@ -78,7 +87,8 @@ export default function Stage() {
     }
     graphBusy.current = true;
     try {
-      const g = await getJson<GraphData>("/api/stage/network");
+      const raw = await getJson<GraphData>("/api/stage/network");
+      const g = { ...raw, links: raw.links.map((l) => (l.photo ? { ...l, photo: stableUrl(l.photoId ?? l.photo, l.photo) } : l)) };
       const sig = JSON.stringify(g);
       if (sig !== graphSig.current) {
         graphSig.current = sig;
@@ -94,7 +104,7 @@ export default function Stage() {
       graphDirty.current = false;
       return loadGraph();
     }
-  }, []);
+  }, [stableUrl]);
 
   const scheduleGraph = useCallback(() => {
     if (graphTimer.current) clearTimeout(graphTimer.current);
@@ -196,7 +206,8 @@ export default function Stage() {
     let stop = false;
     const load = async () => {
       try {
-        const r = await getJson<{ photos: Photo[] }>("/api/stage/photos");
+        const got = await getJson<{ photos: Photo[] }>("/api/stage/photos");
+        const r = { photos: got.photos.map((p) => ({ ...p, url: stableUrl(p.key, p.url) })) };
         if (stop) return;
         if (seenPhotos.current) {
           const fresh = r.photos.filter((p) => !seenPhotos.current!.has(p.key) && p.url);
@@ -229,7 +240,7 @@ export default function Stage() {
       stop = true;
       clearInterval(iv);
     };
-  }, []);
+  }, [stableUrl]);
 
   // Flourish queue: show the head for a few seconds, then the next.
   const current = queue[0] ?? null;

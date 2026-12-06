@@ -9,7 +9,11 @@ function makePool(): postgres.Sql {
     prepare: false,
     // Local Postgres: enough connections that /api/graph's parallel queries from a room full
     // of phones don't queue behind each other (Postgres allows 100).
-    max: process.env.VERCEL ? 1 : Number(process.env.DB_POOL_MAX) || 12,
+    // Vercel: one instance serves several requests at once. With a single connection postgres.js
+    // pipelines their queries on it, and Supabase's transaction pooler (Supavisor) leaves such
+    // pipelined queries half-sent ("active", ClientRead) forever, stalling every later request.
+    // A few connections per instance keep concurrent requests off each other.
+    max: process.env.VERCEL ? 6 : Number(process.env.DB_POOL_MAX) || 12,
     idle_timeout: 20,
     connect_timeout: 10,
     keep_alive: 10,

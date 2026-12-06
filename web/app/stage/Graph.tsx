@@ -10,7 +10,16 @@ import css from "./stage.module.css";
 
 export type GNode = { id: string; name: string; isCreator: boolean; hasVibe: boolean; tags: string[] };
 /** `photo`: signed URL of the bump photo on this connection (kind "photo"), newest wins on a node. */
-export type GLink = { source: string; target: string; kind: string; score?: number; photo?: string | null; photoAt?: string | null };
+export type GLink = {
+  source: string;
+  target: string;
+  kind: string;
+  score?: number;
+  photo?: string | null;
+  /** Stable id of the photo (`a_b_v`); the URL itself may be re-signed. */
+  photoId?: string;
+  photoAt?: string | null;
+};
 
 type SimNode = GNode & { x: number; y: number; vx: number; vy: number; born: number; deg: number; pinned: boolean; photo: string | null };
 type SimLink = GLink & { key: string; born: number };
