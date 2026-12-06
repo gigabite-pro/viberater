@@ -11,6 +11,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { BumpMeter, PairMoment } from "@/components/bump-fx";
 import { BumpSnap, type SnapResult } from "@/components/bump-snap";
 import { BeaconOverlay } from "@/components/beacon-overlay";
+import { PodOverlay } from "@/components/pod-overlay";
 import { type PuckMood } from "@/components/puck";
 import { Puck3D } from "@/components/puck3d";
 import { Body, Card, ChunkyButton, Field, Mono, Title } from "@/components/ui";
@@ -147,6 +148,7 @@ export default function Bump() {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: color.paper }} edges={["top"]}>
       <BeaconOverlay />
+      <PodOverlay />
       <BumpSnap
         key={snapFor?.id ?? "none"}
         partner={snapFor}

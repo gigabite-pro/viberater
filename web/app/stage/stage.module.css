@@ -6,7 +6,7 @@
   position: fixed;
   inset: 0;
   display: grid;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto 1fr auto;
   background: var(--paper);
   color: var(--ink);
   font-family: ui-sans-serif, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
@@ -406,4 +406,68 @@
     opacity: 1;
     transform: none;
   }
+}
+
+/* Polaroid wall: the newest bump photos along the bottom. */
+.wall {
+  display: flex;
+  align-items: center;
+  gap: 1.4vw;
+  padding: 0 2.5vw 2.2vh;
+  overflow: hidden;
+  mask-image: linear-gradient(to right, #000 85%, transparent);
+}
+.wallLabel {
+  flex: none;
+  font-weight: 900;
+  font-size: clamp(14px, 1.3vw, 26px);
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  letter-spacing: 0.04em;
+}
+.polaroid {
+  flex: none;
+  margin: 0;
+  width: clamp(110px, 9vw, 190px);
+  background: #fff;
+  border: 2px solid var(--ink);
+  box-shadow: 4px 4px 0 var(--ink);
+  padding: 0.5vw 0.5vw 0;
+  transform: rotate(var(--tilt));
+  animation: polaroidIn 0.6s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+.polaroid img,
+.noPhoto {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  background: var(--sun);
+}
+.polaroid figcaption {
+  font-weight: 800;
+  font-size: clamp(11px, 0.9vw, 18px);
+  text-align: center;
+  padding: 0.6vh 0 0.8vh;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@keyframes polaroidIn {
+  from { opacity: 0; transform: translateY(30px) rotate(calc(var(--tilt) * -3)) scale(0.8); }
+}
+.flPhoto {
+  display: inline-block;
+  background: #fff;
+  border: 3px solid var(--ink);
+  box-shadow: 8px 8px 0 var(--ink);
+  padding: 1.2vw 1.2vw 3.5vw;
+  transform: rotate(-3deg);
+  margin-bottom: 2vh;
+}
+.flPhoto img {
+  display: block;
+  width: clamp(220px, 26vw, 520px);
+  aspect-ratio: 1;
+  object-fit: cover;
 }

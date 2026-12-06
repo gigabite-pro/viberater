@@ -25,6 +25,8 @@ export type Flourish = {
   headline: string;
   sub: string;
   emoji: string;
+  /** A photo shown in the card (photo bumps). */
+  image?: string;
 };
 
 export type Ctx = {
@@ -68,18 +70,8 @@ export function describe(e: StageEvent, ctx: Ctx): { item: TickerItem | null; fl
       const b = str(p.bName) ?? ctx.nameOf(p.b);
       const touches = ids(p.a, p.b);
       if (p.source === "photo") {
-        return {
-          item: item("📸", [n(a), " + ", n(b), " bumped & snapped a pic"], "tomato"),
-          flourish: {
-            key,
-            tone: "sunshine",
-            kicker: "📸 Photo bump",
-            headline: `${a ?? "Someone"} + ${b ?? "someone"}`,
-            sub: "just met IRL. The pic is on the graph.",
-            emoji: "📸",
-          },
-          touches,
-        };
+        // The full-screen moment comes from the photo wall poller, with the actual photo in it.
+        return { item: item("📸", [n(a), " + ", n(b), " bumped & snapped a pic"], "tomato"), flourish: null, touches };
       }
       if (p.source === "bump") return { item: item("🤝", [n(a), " + ", n(b), " bumped phones"], "tomato"), flourish: null, touches };
       if (p.source === "qr") return { item: item("🔗", [n(a), " + ", n(b), " connected"]), flourish: null, touches };
@@ -92,6 +84,25 @@ export function describe(e: StageEvent, ctx: Ctx): { item: TickerItem | null; fl
       const segs: Seg[] = [n(str(p.name)), " checked in to ", title ? { name: title } : "the event"];
       if (here && here > 1) segs.push(` · ${here} here`);
       return { item: item("📍", segs, "sunshine"), flourish: null, touches: ids(p.userId) };
+    }
+    case "pods": {
+      const title = typeof p.title === "string" ? p.title : ctx.lureTitle(p.lureId);
+      const pods = Array.isArray(p.pods) ? p.pods : [];
+      const people = pods.reduce((acc: number, x) => acc + (typeof (x as { size?: unknown }).size === "number" ? (x as { size: number }).size : 0), 0);
+      const SW: Record<string, string> = { green: "🟢", yellow: "🟡", blue: "🔵", red: "🔴", purple: "🟣", orange: "🟠", brown: "🟤", black: "⚫" };
+      const swatches = pods.map((x) => SW[String((x as { color?: unknown }).color)] ?? "⚪").join("");
+      return {
+        item: item("🎨", ["Pod time", title ? " at " : "", title ? { name: title } : "", `: ${people} people in ${pods.length} colour pods`], "tomato"),
+        flourish: {
+          key,
+          tone: "ink",
+          kicker: `🎨 Pod time${title ? ` · ${title}` : ""}`,
+          headline: swatches || "Pods!",
+          sub: `${people} people, ${pods.length} pods. Find the screens that match yours.`,
+          emoji: "🎨",
+        },
+        touches: [],
+      };
     }
     case "lure": {
       const creator = str(p.creator) ?? ctx.creatorName;

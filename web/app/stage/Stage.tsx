@@ -10,12 +10,14 @@ import s from "./stage.module.css";
 type GraphData = { nodes: GNode[]; links: GLink[]; stats: { users: number; edges: number; intros: number } };
 type Live = { id: string; title: string; place: string | null; here: number } | null;
 type Recent = { lastId: number; events: StageEvent[]; lures: Record<string, string>; live: Live };
+type Photo = { key: string; names: string; event: string | null; url: string | null; at: string };
 
 const POLL_MS = 1500;
 const GRAPH_MS = 8000;
 const FLOURISH_MS = 4600;
 const MAX_ITEMS = 9;
 const GRAPH_KINDS = new Set(["user_joined", "profile", "edge", "intro_requested", "unblur", "checkin"]);
+const PHOTOS_MS = 4000;
 
 /** fetch + JSON with a hard timeout, so a hung DB connection can't stall the projector. */
 async function getJson<T>(url: string, timeoutMs = 20_000): Promise<T> {
@@ -39,6 +41,12 @@ export default function Stage() {
   const [pulse, setPulse] = useState<{ ids: string[]; at: number } | null>(null);
   const [live, setLive] = useState<Live>(null);
   const [offline, setOffline] = useState(false);
+  const [photos, setPhotos] = useState<Photo[]>([]);
+  const seenPhotos = useRef<Set<string> | null>(null);
+  const photosRef = useRef<Photo[]>([]);
+  useEffect(() => {
+    photosRef.current = photos;
+  }, [photos]);
   const [, setTick] = useState(0);
 
   const lastId = useRef<number | null>(null);
@@ -177,6 +185,47 @@ export default function Stage() {
     };
   }, [ingest, loadGraph]);
 
+  // Polaroid wall: newest bump photos. A photo that appears after boot also gets its own
+  // full-screen moment with the actual picture in it.
+  useEffect(() => {
+    let stop = false;
+    const load = async () => {
+      try {
+        const r = await getJson<{ photos: Photo[] }>("/api/stage/photos");
+        if (stop) return;
+        if (seenPhotos.current) {
+          const fresh = r.photos.filter((p) => !seenPhotos.current!.has(p.key) && p.url);
+          if (fresh.length) {
+            setQueue((q) =>
+              [
+                ...q,
+                ...fresh.reverse().map((p) => ({
+                  key: `ph${p.key}`,
+                  tone: "sunshine" as const,
+                  kicker: "📸 Photo bump",
+                  headline: p.names,
+                  sub: p.event ? `just met IRL at ${p.event}.` : "just met IRL.",
+                  emoji: "📸",
+                  image: p.url ?? undefined,
+                })),
+              ].slice(0, 6),
+            );
+          }
+        }
+        seenPhotos.current = new Set(r.photos.map((p) => p.key));
+        setPhotos(r.photos);
+      } catch {
+        /* keep the wall */
+      }
+    };
+    void load();
+    const iv = setInterval(load, PHOTOS_MS);
+    return () => {
+      stop = true;
+      clearInterval(iv);
+    };
+  }, []);
+
   // Flourish queue: show the head for a few seconds, then the next.
   const current = queue[0] ?? null;
   useEffect(() => {
@@ -203,7 +252,7 @@ export default function Stage() {
       } else if (e.key === "2") {
         setQueue((q) => [
           ...q,
-          { key: `t${Date.now()}`, tone: "sunshine", emoji: "📸", kicker: "📸 Photo bump", headline: `${pick()} + ${pick()}`, sub: "just met IRL. The pic is on the graph." },
+          { key: `t${Date.now()}`, tone: "sunshine", emoji: "📸", kicker: "📸 Photo bump", headline: `${pick()} + ${pick()}`, sub: "just met IRL. The pic is on the graph.", image: photosRef.current[0]?.url ?? undefined },
         ]);
       }
     };
@@ -277,6 +326,19 @@ export default function Stage() {
         </section>
       </main>
 
+      {photos.length > 0 ? (
+        <section className={s.wall}>
+          <div className={s.wallLabel}>📸 Met IRL</div>
+          {photos.map((p, i) => (
+            <figure key={p.key} className={s.polaroid} style={{ ["--tilt" as string]: `${((i * 37) % 9) - 4}deg` }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {p.url ? <img src={p.url} alt={p.names} /> : <div className={s.noPhoto} />}
+              <figcaption>{p.names}</figcaption>
+            </figure>
+          ))}
+        </section>
+      ) : null}
+
       {current ? <FlourishView key={current.key} f={current} /> : null}
     </div>
   );
@@ -340,6 +402,12 @@ function FlourishView({ f }: { f: Flourish }) {
         />
       ))}
       <div className={s.flCard}>
+        {f.image ? (
+          <div className={s.flPhoto}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={f.image} alt={f.headline} />
+          </div>
+        ) : null}
         <div className={s.flKicker}>{f.kicker}</div>
         <div className={s.flHeadline}>{f.headline}</div>
         <div className={s.flSub}>{f.sub}</div>

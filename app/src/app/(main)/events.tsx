@@ -10,8 +10,9 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { interestLabel, isInterestSlug } from "@viberater/shared";
 import { Avatar } from "@/components/avatar";
 import { BeaconOverlay } from "@/components/beacon-overlay";
+import { holdUpPodColor, PodOverlay } from "@/components/pod-overlay";
 import { Body, Card, ChunkyButton, Mono, Title } from "@/components/ui";
-import { api, ApiError, type RadarPerson, type VibeEvent } from "@/lib/api";
+import { api, ApiError, type MyPod, type RadarPerson, type VibeEvent } from "@/lib/api";
 import { SIMULATED_ITEM_NAMES } from "@/lib/demo-sources";
 import { haptic } from "@/lib/haptics";
 import { useSession } from "@/lib/session";
@@ -50,7 +51,12 @@ export default function Events() {
   }, []);
   const myItems = demoNames ?? (session?.items.length ? session.items : SIMULATED_ITEM_NAMES);
 
+  const [pod, setPod] = useState<MyPod | null>(null);
   const load = useCallback(async () => {
+    api
+      .pods()
+      .then((r) => setPod(r.pod))
+      .catch(() => {});
     try {
       const { events: list } = await api.events();
       // Someone new walked in who really vibes with me: one strong thump.
@@ -141,6 +147,7 @@ export default function Events() {
   return (
     <SafeAreaView edges={["top"]} style={{ flex: 1, backgroundColor: color.paper }}>
       <BeaconOverlay />
+      <PodOverlay />
       <ScrollView
         contentContainerStyle={{ padding: space(5), gap: space(5), paddingBottom: space(10) }}
         refreshControl={
@@ -222,6 +229,34 @@ export default function Events() {
               </View>
             </Card>
 
+            {e.checkedIn && pod && pod.event === e.title ? (
+              <Card bg={pod.color.hex}>
+                <View style={{ gap: space(2) }}>
+                  <Mono style={{ fontSize: 12, color: ["black", "purple", "brown"].includes(pod.color.key) ? color.white : color.ink }}>
+                    🎨 YOUR POD · ROUND {pod.round}
+                  </Mono>
+                  <Text
+                    style={{
+                      fontFamily: font.black,
+                      fontSize: 24,
+                      color: ["black", "purple", "brown"].includes(pod.color.key) ? color.white : color.ink,
+                    }}
+                  >
+                    {pod.color.emoji} {pod.color.name}
+                    {pod.topic ? ` · ${pod.topic}` : ""}
+                  </Text>
+                  <View style={{ flexDirection: "row", gap: space(2) }}>
+                    {pod.members.map((m) => (
+                      <View key={m.id} style={{ alignItems: "center" }}>
+                        <Avatar uri={m.avatarUrl} name={m.name} size={40} ring={color.white} />
+                        <Text style={{ fontFamily: font.bold, fontSize: 12, color: ["black", "purple", "brown"].includes(pod.color.key) ? color.white : color.ink }}>{m.name}</Text>
+                      </View>
+                    ))}
+                  </View>
+                  <ChunkyButton title="Hold up my colour" variant="ink" small onPress={() => holdUpPodColor(pod)} />
+                </View>
+              </Card>
+            ) : null}
             {e.checkedIn ? (
               <View style={{ gap: space(3) }}>
                 {e.people.length === 0 ? <Body muted>Nobody else yet. You&apos;re early, that&apos;s a vibe.</Body> : null}
