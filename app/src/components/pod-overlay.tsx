@@ -2,6 +2,7 @@
 // pod's colour with who's in it ("You're in the 🟢 Green pod · run club & film"), so people
 // find each other by looking for the same colour around the room. "Hold up my colour" turns
 // the whole screen that colour to wave around. Only the focused screen polls and shows it.
+import * as SecureStore from "expo-secure-store";
 import { useEffect, useState } from "react";
 import { Modal, Pressable, Text, View } from "react-native";
 import Animated, { interpolateColor, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from "react-native-reanimated";
@@ -13,7 +14,20 @@ import { useScreenFocused } from "@/lib/use-screen-focused";
 import { color, font, space } from "@/theme";
 
 const POLL_MS = 3000;
-const seen = new Set<string>(); // pod rounds already revealed on this phone
+// Pod rounds already revealed on this phone. Saved, so closing the app and opening it again
+// doesn't pop the same pod back up (a pod stays "active" on the server for 30 minutes).
+const SEEN_KEY = "vr.pods.seen.v1";
+const seen = new Set<string>();
+const seenLoaded: Promise<void> = SecureStore.getItemAsync(SEEN_KEY)
+  .then((raw) => {
+    for (const id of raw ? (JSON.parse(raw) as string[]) : []) seen.add(id);
+  })
+  .catch(() => {});
+function markSeen(podId: string) {
+  if (seen.has(podId)) return;
+  seen.add(podId);
+  void SecureStore.setItemAsync(SEEN_KEY, JSON.stringify([...seen].slice(-50))).catch(() => {});
+}
 const openers = new Set<(pod: MyPod) => void>();
 
 /** Show my pod's colour full screen (e.g. from the Events card). */
@@ -32,9 +46,16 @@ export function PodOverlay() {
     let alive = true;
     const tick = async () => {
       try {
+        await seenLoaded;
         const { pod: p } = await api.pods();
-        if (!alive || !p || seen.has(p.podId)) return;
-        seen.add(p.podId);
+        if (!alive) return;
+        if (!p) {
+          // The creator ended pod time (or it timed out): drop the pod screen.
+          setMode((m) => (m ? null : m));
+          return;
+        }
+        if (seen.has(p.podId)) return;
+        markSeen(p.podId);
         setPod(p);
         setMode("reveal");
       } catch {
@@ -44,7 +65,7 @@ export function PodOverlay() {
     void tick();
     const iv = setInterval(tick, POLL_MS);
     const open = (p: MyPod) => {
-      seen.add(p.podId);
+      markSeen(p.podId);
       setPod(p);
       setMode("hold");
     };

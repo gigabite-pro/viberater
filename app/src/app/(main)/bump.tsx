@@ -14,9 +14,9 @@ import { BeaconOverlay } from "@/components/beacon-overlay";
 import { PodOverlay } from "@/components/pod-overlay";
 import { type PuckMood } from "@/components/puck";
 import { Puck3D } from "@/components/puck3d";
-import { Body, Card, ChunkyButton, Field, Mono, Title } from "@/components/ui";
+import { Body, Card, ChunkyButton, Field, Mono, OfferBadge, Title } from "@/components/ui";
 import { api, ApiError, type Partner } from "@/lib/api";
-import { getSession, saveSession, updateSession, useSession } from "@/lib/session";
+import { getSession, updateSession, useSession } from "@/lib/session";
 import { useScreenFocused } from "@/lib/use-screen-focused";
 import { border, color, font, radius, space } from "@/theme";
 import { haptic } from "@/lib/haptics";
@@ -152,6 +152,7 @@ export default function Bump() {
       <BumpSnap
         key={snapFor?.id ?? "none"}
         partner={snapFor}
+        myId={session?.userId}
         onClose={(r) => {
           setSnapFor(null);
           if (r) setSnap(r);
@@ -181,7 +182,10 @@ export default function Bump() {
                       <Image source={{ uri: snap.uri }} style={{ width: 150, height: 150 }} />
                     </View>
                     {snap.perk ? (
-                      <Body style={{ textAlign: "center", fontFamily: font.bold }}>🎁 Unlocked: {snap.perk.title}</Body>
+                      <View style={{ alignItems: "center", gap: space(1) }}>
+                        <OfferBadge style={{ alignSelf: "center" }} />
+                        <Body style={{ textAlign: "center", fontFamily: font.bold }}>Unlocked: {snap.perk.title}</Body>
+                      </View>
                     ) : null}
                   </View>
                 ) : null}
@@ -257,37 +261,6 @@ export default function Bump() {
             </View>
           </Card>
 
-          {__DEV__ ? (
-            <View style={{ gap: space(3) }}>
-              <ChunkyButton
-                title={`Dev: practice bump with ${username.trim() || "liam"}`}
-                variant="sunshine"
-                small
-                onPress={async () => {
-                  const who = username.trim().toLowerCase() || "liam";
-                  try {
-                    const r = await api.armStandIn(who);
-                    setUsername("");
-                    setState({ kind: "listening", note: `${r.partner} is standing by (dev). Give your phone a firm bump in the next minute.` });
-                    haptic.success();
-                  } catch {
-                    setState({ kind: "missed", reason: `Couldn’t find "${who}".` });
-                    haptic.warning();
-                  }
-                }}
-              />
-              <ChunkyButton title="Dev: simulate bump" variant="sunshine" small onPress={() => void fire(2.8)} />
-              <ChunkyButton
-                title="Dev: sign out"
-                variant="paper"
-                small
-                onPress={async () => {
-                  await saveSession(null);
-                  router.replace("/welcome");
-                }}
-              />
-            </View>
-          ) : null}
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>

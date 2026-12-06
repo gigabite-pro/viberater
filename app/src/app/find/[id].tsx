@@ -6,16 +6,16 @@
 import * as Location from "expo-location";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, Text, useWindowDimensions, View } from "react-native";
+import { Text, useWindowDimensions, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import { Avatar } from "@/components/avatar";
-import { BeaconOverlay, checkBeaconsNow } from "@/components/beacon-overlay";
+import { BeaconOverlay } from "@/components/beacon-overlay";
 import { ChunkyButton, Mono } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { haptic } from "@/lib/haptics";
-import { formatUwb, useUwb, uwbCapabilities, uwbPulse, type UwbState } from "@/lib/uwb";
+import { formatUwb, useUwb, uwbCapabilities, uwbPulse } from "@/lib/uwb";
 import { color, font, heatColor, space } from "@/theme";
 
 type Spot = { lat: number; lng: number; accuracy: number | null };
@@ -41,22 +41,6 @@ function pulseFor(d: number): { every: number; label: string; strong: boolean } 
   return { every: 250, label: "Right here!", strong: true };
 }
 
-/** Dev line: what the UWB chip can do and where the session is. */
-function uwbDebug(u: UwbState) {
-  const c = uwbCapabilities();
-  if (!c) return "UWB: no native module (Expo Go) · GPS";
-  const bits = [
-    `UWB ${c.supported ? "yes" : "no"}`,
-    `dir ${c.direction ? "chip" : "cam-assist"}`,
-    `cam ${u.cameraAssistance ? "on" : "off"}`,
-    u.phase,
-    `src ${u.dirSource ?? "none"}`,
-  ];
-  if (u.tracking) bits.push(`ar ${u.tracking}`);
-  if (u.coach.length) bits.push(`needs ${u.coach.join("+")}`);
-  return bits.join(" · ");
-}
-
 export default function Find() {
   const p = useLocalSearchParams<{ id: string; u?: string; name?: string; avatar?: string; score?: string; shared?: string }>();
   const name = p.name ?? "them";
@@ -66,7 +50,6 @@ export default function Find() {
   const [heading, setHeading] = useState<number | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [flashing, setFlashing] = useState(false);
-  const [devOpen, setDevOpen] = useState(false);
   const { height } = useWindowDimensions();
   // The ring scales with the screen so everything fits without scrolling.
   const ringSize = Math.round(Math.max(170, Math.min(240, height * 0.28)));
@@ -136,13 +119,18 @@ export default function Find() {
   const pulse = ud !== null ? uwbPulse(ud) : uwbPending ? null : d !== null ? pulseFor(d) : null;
   const noDirection = ranging && uwb.azimuthDeg === null;
   // One hint at a time, most useful first.
-  const hint: { text: string; strong?: boolean } | null = ranging
-    ? uwb.coach.includes("lighting")
+  const cameraBlocked = (uwb.camAuth === "denied" || uwb.camAuth === "restricted") && uwbCapabilities()?.direction === false;
+  const hint: { text: string; strong?: boolean } | null = cameraBlocked
+    ? { text: "The arrow needs the camera: Settings > Vibe-Rater > Camera, then reopen Find.", strong: true }
+    : ranging
+    ? noDirection && (uwb.camAuth === "denied" || uwb.camAuth === "restricted" || (uwb.cameraAssistance && uwb.tracking === "unavailable"))
+      ? { text: "The arrow needs the camera: allow Camera for Vibe-Rater in Settings.", strong: true }
+      : uwb.coach.includes("lighting")
       ? { text: "Too dark for the camera to help with direction. Find some light.", strong: true }
       : noDirection || uwb.coach.length
         ? {
             text: uwb.cameraAssistance
-              ? "For the arrow: hold your phone up in front of you and sweep it slowly left and right."
+              ? "For the arrow: hold your phone in front of you and sweep it slowly left and right for a few seconds."
               : "For the arrow: point the top of your phone around slowly.",
             strong: true,
           }
@@ -295,50 +283,6 @@ export default function Find() {
             />
             <ChunkyButton title="Found! Bump" style={{ flex: 1 }} onPress={() => router.replace("/bump")} />
           </View>
-          {__DEV__ ? (
-            <View style={{ gap: space(2) }}>
-              <Pressable onPress={() => setDevOpen((o) => !o)} hitSlop={8}>
-                <Text numberOfLines={2} style={{ fontFamily: font.mono, fontSize: 10, textAlign: "center", color: color.greyDeep }}>
-                  {uwbDebug(uwb)} {devOpen ? "▾" : "▸ dev"}
-                </Text>
-              </Pressable>
-              {devOpen ? (
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2) }}>
-                  <ChunkyButton
-                    title="Dev: walks to you"
-                    variant="paper"
-                    small
-                    style={{ flexGrow: 1 }}
-                    onPress={() =>
-                      api
-                        .devPlace({ username: p.u ?? "", meters: 40, walk: true })
-                        .then(() => setNote(null))
-                        .catch(() => setNote("Dev: needs your location first."))
-                    }
-                  />
-                  <ChunkyButton
-                    title="Dev: 25 m away"
-                    variant="paper"
-                    small
-                    style={{ flexGrow: 1 }}
-                    onPress={() => api.devPlace({ username: p.u ?? "", meters: 25 }).catch(() => setNote("Dev: needs your location first."))}
-                  />
-                  <ChunkyButton
-                    title="Dev: they flash me"
-                    variant="paper"
-                    small
-                    style={{ flexGrow: 1 }}
-                    onPress={() =>
-                      api
-                        .devPlace({ username: p.u ?? "", meters: 25, beaconMe: true })
-                        .then(() => checkBeaconsNow())
-                        .catch(() => setNote("Dev: needs your location first."))
-                    }
-                  />
-                </View>
-              ) : null}
-            </View>
-          ) : null}
         </View>
       </View>
     </SafeAreaView>

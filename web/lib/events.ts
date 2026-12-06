@@ -1,7 +1,7 @@
 // Creator events ("lures"). A creator drops an event -> every fan gets a text. Fans check in
 // at the place -> the "vibe radar" shows who else is here and what you share, and the best
 // new match gets a "someone here shares your vibe on X" text (capped per event).
-import { interestLabel, isInterestSlug, vibeScore } from "@viberater/shared";
+import { interestLabel, isInterestSlug, OFFER_PERK, offerSms, vibeScore } from "@viberater/shared";
 import { avatarInfo, avatarUrl } from "./avatar";
 import { sql, USER_COLS, type UserRow } from "./db";
 import { firstName, HttpError } from "./http";
@@ -38,18 +38,20 @@ export async function createEvent(
     radiusM?: number; perkTitle?: string | null; perkUrl?: string | null;
   },
 ) {
+  // Every event carries the member offer (join on Vibe-Rater -> 20% off) unless the creator set another perk.
+  const perkTitle = e.perkTitle?.trim() || OFFER_PERK;
   const [lure] = await sql<{ id: string }[]>`
     insert into lures (creator_id, title, place, lat, lng, radius_m, starts_at, ends_at, perk_title, perk_url)
     values (${creatorId}, ${e.title}, ${e.place ?? null}, ${e.lat ?? null}, ${e.lng ?? null}, ${e.radiusM ?? 1500},
-            ${e.startsAt}, ${e.endsAt}, ${e.perkTitle ?? null}, ${e.perkUrl ?? null})
+            ${e.startsAt}, ${e.endsAt}, ${perkTitle}, ${e.perkUrl ?? null})
     returning id`;
   const [creator] = await sql<{ name: string }[]>`select name from users where id = ${creatorId}`;
   const fans = await fansOf(creatorId);
   const msg =
-    `${firstName(creator.name)} just dropped an event 🎟️ ${e.title}` +
-    (e.place ? ` · ${e.place}` : "") + ` · ${when(e.startsAt)}.\n` +
-    `Check in when you get there and see who shares your vibe: ${appLink()}` +
-    (e.perkTitle ? `\nBump someone + snap a pic there to unlock: ${e.perkTitle} 🎁` : "");
+    `${firstName(creator.name)} just dropped an event: ${e.title}` +
+    (e.place ? ` · ${e.place}` : "") + ` · ${when(e.startsAt).replace(/\.$/, "")}.\n` +
+    (perkTitle === OFFER_PERK ? offerSms(e.title) : `Join on Vibe-Rater → ${perkTitle}`) +
+    ` 🎟️ Check in there to unlock it + see who shares your vibe: ${appLink()}`;
   let texted = 0;
   for (const f of fans) {
     if (!f.phone) continue;
@@ -172,7 +174,7 @@ async function nudge(lure: Lure, user: UserRow, other: RadarPerson) {
   const on = topic ? `on ${interestLabel(topic).toLowerCase()}` : "big time";
   await sendSms(
     user.phone,
-    `👀 Someone at ${lure.title} shares your vibe ${on} (${other.score}% match). Open Vibe-Rater to see who: ${appLink()}`,
+    `👀 Someone at ${lure.title} shares your vibe ${on} (${other.score}% match). Open Vibe-Rater to see who (your 20% off is in there too): ${appLink()}`,
   ).catch(() => {});
 }
 
@@ -180,7 +182,7 @@ async function getLure(id: string): Promise<Lure | null> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
   const [l] = await sql<Lure[]>`
     select l.id, l.creator_id, c.name as creator_name, l.title, l.place, l.lat, l.lng, l.radius_m,
-           l.starts_at, l.ends_at, (select count(*)::int from checkins k where k.lure_id = l.id) as here
+           l.starts_at, l.ends_at, (select count(*)::int from checkins k where k.lure_id = l.id) as here, l.perk_title
       from lures l join users c on c.id = l.creator_id where l.id = ${id}`;
   return l ?? null;
 }
@@ -200,6 +202,10 @@ export async function checkIn(
   const fresh = await sql`insert into checkins (user_id, lure_id) values (${me.id}, ${lureId})
                           on conflict do nothing returning user_id`;
   const people = await radar(me, lureId);
+  // Joining + checking in is what unlocks the member perk (20% off at the event).
+  if (lure.perk_title) {
+    await sql`insert into perk_claims (lure_id, user_id) values (${lureId}, ${me.id}) on conflict do nothing`;
+  }
   if (fresh.length) {
     await emit("checkin", { lureId, userId: me.id, name: firstName(me.name), here: lure.here + 1 });
     // The best NEW person in the room hears about me, and I hear about them.
@@ -250,11 +256,14 @@ export async function creatorDashboard() {
     select c.id, c.name, c.username,
            (select count(*)::int from fans_of(c.id) f where f.id <> c.id) as fans
       from users c where c.is_creator order by c.created_at`;
-  const live = await sql<(Lure & { creator_username: string; perk_title: string | null; perk_url: string | null; claims: number; photos: number })[]>`
+  const live = await sql<(Lure & { creator_username: string; perk_title: string | null; perk_url: string | null; claims: number; photos: number; pod_active: boolean })[]>`
     select l.id, l.creator_id, c.name as creator_name, c.username as creator_username, l.title, l.place, l.lat, l.lng,
            l.radius_m, l.starts_at, l.ends_at, (select count(*)::int from checkins k where k.lure_id = l.id) as here,
            l.perk_title, l.perk_url, (select count(*)::int from perk_claims p where p.lure_id = l.id) as claims,
-           (select count(*)::int from edges e where e.photo_lure_id = l.id) as photos
+           (select count(*)::int from edges e where e.photo_lure_id = l.id) as photos,
+           exists (select 1 from pods p where p.lure_id = l.id and p.ended_at is null
+                     and p.created_at > now() - interval '30 minutes'
+                     and p.round = (select max(round) from pods p2 where p2.lure_id = l.id)) as pod_active
       from lures l join users c on c.id = l.creator_id
      where l.ends_at > now() order by l.starts_at desc`;
   return { creators, live };

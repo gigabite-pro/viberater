@@ -7,11 +7,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshControl, ScrollView, Text, View } from "react-native";
 import Animated, { FadeIn, FadeInDown, LinearTransition } from "react-native-reanimated";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { interestLabel, isInterestSlug } from "@viberater/shared";
+import { interestLabel, isInterestSlug, OFFER_BADGE, OFFER_PERK } from "@viberater/shared";
 import { Avatar } from "@/components/avatar";
 import { BeaconOverlay } from "@/components/beacon-overlay";
 import { holdUpPodColor, PodOverlay } from "@/components/pod-overlay";
-import { Body, Card, ChunkyButton, Mono, Title } from "@/components/ui";
+import { Body, Card, ChunkyButton, Mono, OfferBadge, Title } from "@/components/ui";
 import { api, ApiError, type MyPod, type RadarPerson, type VibeEvent } from "@/lib/api";
 import { SIMULATED_ITEM_NAMES } from "@/lib/demo-sources";
 import { haptic } from "@/lib/haptics";
@@ -200,6 +200,7 @@ export default function Events() {
                 <Mono>
                   {e.here} here{e.going && e.going > e.here ? ` · ${e.going} going` : ""}
                 </Mono>
+                {e.perk && !e.checkedIn && !e.ticket ? <OfferBadge /> : null}
                 {e.ticket && !e.checkedIn ? (
                   <View
                     style={{
@@ -218,13 +219,35 @@ export default function Events() {
                     <View style={{ flex: 1 }}>
                       <Mono style={{ fontSize: 12 }}>TICKET #{String(e.ticket).padStart(3, "0")}</Mono>
                       <Text style={{ fontFamily: font.black, fontSize: 16, color: color.ink }}>You&apos;re on the list. Check in when you arrive.</Text>
+                      {e.perk ? <Text style={{ fontFamily: font.bold, fontSize: 14, color: color.ink, marginTop: 2 }}>{OFFER_BADGE}</Text> : null}
                     </View>
                   </View>
                 ) : null}
                 {!e.checkedIn ? (
                   <ChunkyButton title={busy === e.id ? "Checking you in…" : "I'm here"} loading={busy === e.id} onPress={() => void checkIn(e)} />
                 ) : (
-                  <Text style={{ fontFamily: font.black, fontSize: 15, color: color.ink }}>✓ You&apos;re checked in</Text>
+                  <View style={{ gap: space(2) }}>
+                    <Text style={{ fontFamily: font.black, fontSize: 15, color: color.ink }}>✓ You&apos;re checked in</Text>
+                    {e.perk ? (
+                      <View
+                        style={{
+                          gap: 2,
+                          padding: space(3),
+                          borderRadius: radius.md,
+                          borderWidth: border,
+                          borderColor: color.ink,
+                          borderStyle: "dashed",
+                          backgroundColor: color.white,
+                        }}
+                      >
+                        <Mono style={{ fontSize: 12 }}>🎟️ UNLOCKED · VIBE-RATER MEMBER</Mono>
+                        <Text style={{ fontFamily: font.black, fontSize: 20, color: color.ink }}>
+                          {e.perk === OFFER_PERK ? `20% off at ${e.title}` : e.perk}
+                        </Text>
+                        <Body muted style={{ fontSize: 14 }}>Show this screen at the door. Bump someone + snap a pic for a warm intro.</Body>
+                      </View>
+                    ) : null}
+                  </View>
                 )}
               </View>
             </Card>

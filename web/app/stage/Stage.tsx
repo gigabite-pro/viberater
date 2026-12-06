@@ -3,6 +3,7 @@
 // /api/stage/feed every 1.5s and /api/stage/network (single-query twin of /api/stage/graph) when something graph-shaped happens.
 // Keys: F = fullscreen, 1 = test unblur flourish, 2 = test photo flourish (local only, no writes).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { OFFER_BADGE } from "@viberater/shared";
 import Graph, { type GLink, type GNode } from "./Graph";
 import { describe, smsSegs, type Ctx, type Flourish, type StageEvent, type TickerItem } from "./describe";
 import s from "./stage.module.css";
@@ -16,7 +17,7 @@ const POLL_MS = 1500;
 const GRAPH_MS = 8000;
 const FLOURISH_MS = 4600;
 const MAX_ITEMS = 150;
-const GRAPH_KINDS = new Set(["user_joined", "profile", "edge", "intro_requested", "unblur", "checkin"]);
+const GRAPH_KINDS = new Set(["user_joined", "profile", "edge", "unedge", "intro_requested", "unblur", "checkin"]);
 const PHOTOS_MS = 4000;
 
 /** fetch + JSON with a hard timeout, so a hung DB connection can't stall the projector. */
@@ -278,6 +279,7 @@ export default function Stage() {
 
   const creator = useMemo(() => graph.nodes.find((n) => n.isCreator)?.name ?? null, [graph.nodes]);
 
+
   return (
     <div className={s.root}>
       <header className={s.header}>
@@ -288,13 +290,20 @@ export default function Stage() {
           <i className={offline ? s.dotOff : s.dot} /> {offline ? "Reconnecting" : "Live"}
         </div>
         {live ? (
-          <div className={s.eventChip}>
-            🎟️ {live.title}
-            {live.here > 0 ? <b> · {live.here} here</b> : null}
+          <div className={s.eventChip} title={live.title}>
+            <TicketIcon />
+            <span className={s.chipText}>{live.title}</span>
+            {live.here > 0 ? <b className={s.chipCount}>· {live.here} here</b> : null}
           </div>
         ) : creator ? (
-          <div className={s.eventChip}>★ {creator}&apos;s crew</div>
+          <div className={s.eventChip}>
+            <span className={s.chipText}>★ {creator}&apos;s crew</span>
+          </div>
         ) : null}
+        <div className={s.offerChip}>
+          <TicketIcon />
+          <span className={s.chipText}>{OFFER_BADGE.replace(/^\p{Extended_Pictographic}\uFE0F?\s*/u, "")}</span>
+        </div>
         <div className={s.counters}>
           <Counter label="People" value={graph.stats.users} />
           <Counter label="Connections" value={graph.stats.edges} />
@@ -456,4 +465,20 @@ function ago(at: number): string {
   const min = Math.round(sec / 60);
   if (min < 60) return `${min}m ago`;
   return `${Math.round(min / 60)}h ago`;
+}
+
+/** A ticket in the chip's text colour (the 🎟️ emoji renders as a tiny washed-out sticker). */
+function TicketIcon() {
+  return (
+    <svg className={s.ticket} viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        d="M3 7.5A1.5 1.5 0 0 1 4.5 6h15A1.5 1.5 0 0 1 21 7.5V10a2 2 0 0 0 0 4v2.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 16.5V14a2 2 0 0 0 0-4Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.2"
+        strokeLinejoin="round"
+      />
+      <path d="M14.5 6.5v2M14.5 11v2M14.5 15.5v2" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+    </svg>
+  );
 }

@@ -2,6 +2,7 @@ import Constants from "expo-constants";
 import type {
   InterestPick,
   SecondDegreeMatch,
+  ConnectionDetail,
   SyncConnectResponse,
   SyncFetchResponse,
   SyncProvider,
@@ -91,7 +92,11 @@ export async function apiFetch(path: string, init: RequestInit, timeoutMs: numbe
   }
 }
 
-async function call<T>(path: string, init: { body?: unknown; method?: string; timeoutMs?: number } = {}): Promise<T> {
+
+async function call<T>(
+  path: string,
+  init: { body?: unknown; method?: string; timeoutMs?: number } = {},
+): Promise<T> {
   const session = getSession();
   const res = await apiFetch(
     path,
@@ -202,6 +207,28 @@ export interface CreatorEvent {
   photos: number;
   perkClaims: number;
   podRound: number | null;
+  /** Set when I'm co-hosting someone else's event: the owner's name. */
+  hostName?: string | null;
+  /** A pod round is live right now ("End pod time" closes it). */
+  podActive?: boolean;
+}
+
+/** Someone in my crew / at my event (creator drill-downs). */
+export interface CrewPerson {
+  id: string;
+  name: string;
+  username: string;
+  avatarUrl: string | null;
+  tags: string[];
+  /** Checked in right now. */
+  here: boolean;
+}
+
+export interface EventPeople {
+  here: CrewPerson[];
+  going: CrewPerson[];
+  claims: CrewPerson[];
+  photos: { url: string; names: [string, string]; at: string }[];
 }
 
 export interface AudienceDNA {
@@ -231,7 +258,7 @@ export interface VibeEvent {
   startsAt: string;
   endsAt: string;
   here: number;
-  /** Creator perk for bumping + snapping a photo here. */
+  /** Member perk ("20% off at the event"), unlocked on check-in; shown again at the bump photo. */
   perk?: string | null;
   /** My ticket number (Stan leads get one saved), or null. */
   ticket?: number | null;
@@ -254,7 +281,11 @@ export const api = {
       body: { callbackUrl, product },
     }),
   googleStatus: () =>
-    call<{ placeholder: boolean; connected: { calendar: boolean; gmail: boolean } }>("/api/auth/google/status"),
+    call<{
+      placeholder: boolean;
+      connected: { calendar: boolean; gmail: boolean };
+      detail?: { calendar: ConnectionDetail; gmail: ConnectionDetail };
+    }>("/api/auth/google/status"),
   // Vibe receipts from allowlisted senders in Gmail (labels + counts only).
   gmailReceipts: () =>
     call<{ connected: boolean; placeholder: boolean; sources: ReceiptSource[]; picks: InterestPick[] }>("/api/gmail/receipts", {
@@ -294,6 +325,8 @@ export const api = {
       body,
       timeoutMs: 8_000,
     }),
+  // Disconnect from someone: removes our connection and our bump photo.
+  disconnect: (userId: string) => call<{ ok: true }>(`/api/connect/${userId}`, { method: "DELETE" }),
   connect: (username: string) =>
     call<{ paired: boolean; partner: Partner }>("/api/connect", {
       body: { username },
@@ -327,19 +360,15 @@ export const api = {
   uwbIncoming: () =>
     call<{ finders: { id: string; name: string; token: string; ageS: number }[] }>("/api/find/uwb/incoming", { timeoutMs: 8_000 }),
   uwbDelete: (userId: string) => call<{ ok: true }>(`/api/find/${userId}/uwb`, { method: "DELETE", timeoutMs: 5_000 }),
-  devPlace: (body: { username: string; meters?: number; beaconMe?: boolean; walk?: boolean }) =>
-    call<{ ok: true }>("/api/dev/find", { body }),
-  // Dev, one phone: my next bump within 60s pairs with this person.
-  armStandIn: (username: string) =>
-    call<{ ok: true; partner: string; seconds: number }>("/api/dev/stand-in", { body: { username } }),
   pods: () => call<{ pod: MyPod | null }>("/api/pods", { timeoutMs: 8_000 }),
   // Creator mode (your own account as a creator).
   creator: () => call<{ fans: number; events: CreatorEvent[] }>("/api/creator"),
+  creatorFans: () => call<{ fans: CrewPerson[] }>("/api/creator/fans", { timeoutMs: 15_000 }),
+  creatorEventPeople: (id: string) => call<EventPeople>(`/api/creator/events/${id}`, { timeoutMs: 15_000 }),
   creatorDna: () => call<{ dna: AudienceDNA | null }>("/api/creator/dna", { timeoutMs: 30_000 }),
-  creatorDemoFans: () => call<{ ok: true; added: number }>("/api/creator/demo-fans", { method: "POST" }),
   creatorDrop: (body: { title: string; place?: string; startInMin?: number; hours?: number; pinToStanHQ?: boolean; perkTitle?: string; perkUrl?: string }) =>
     call<{ ok: true; id: string; fans: number; texted: number }>("/api/creator/events", { body, timeoutMs: 30_000 }),
-  creatorAction: (id: string, body: { action: "pods" | "crowd" | "end" | "perk"; perkTitle?: string; perkUrl?: string }) =>
+  creatorAction: (id: string, body: { action: "pods" | "endpods" | "crowd" | "end" | "perk"; perkTitle?: string; perkUrl?: string }) =>
     call<{ ok: true; pods?: number; people?: number; round?: number; added?: number }>(`/api/creator/events/${id}`, { body, timeoutMs: 30_000 }),
   events: () => call<{ events: VibeEvent[] }>("/api/events"),
   checkIn: (id: string, at?: { lat: number; lng: number }) =>
@@ -352,8 +381,8 @@ export const api = {
   llmOpener: (body: { requesterName: string; bridgeName: string; shared: string[] }) =>
     call<{ opener: string; source: string }>("/api/llm/opener", { body, timeoutMs: 20_000 }),
   // Spotify/YouTube via Composio. The server only proxies: nothing fetched is stored there.
-  syncConnect: (provider: SyncProvider, callbackUrl?: string) =>
-    call<SyncConnectResponse>("/api/sync/connect", { body: { provider, callbackUrl } }),
+  syncConnect: (provider: SyncProvider, callbackUrl?: string, reconnect?: boolean) =>
+    call<SyncConnectResponse>("/api/sync/connect", { body: { provider, callbackUrl, ...(reconnect ? { reconnect } : {}) } }),
   syncStatus: () => call<SyncStatusResponse>("/api/sync/status"),
   syncFetch: (provider: SyncProvider) =>
     call<SyncFetchResponse>("/api/sync/fetch", { body: { provider }, timeoutMs: 25_000 }),

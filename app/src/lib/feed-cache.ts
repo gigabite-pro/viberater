@@ -5,8 +5,10 @@
 // key under SecureStore's ~2KB comfort zone.
 import * as SecureStore from "expo-secure-store";
 import type { SyncedArtist, SyncedChannel, SyncProvider } from "@viberater/shared";
+import { getSession } from "./session";
 
-const key = (p: SyncProvider) => `vr.feed.${p}.v1`;
+// Per account: a second person signing in on this phone must never get the first one's feed.
+const key = (p: SyncProvider) => `vr.feed.${p}.${(getSession()?.userId ?? "anon").replace(/[^A-Za-z0-9_-]/g, "")}.v2`;
 
 export async function saveFeed(p: SyncProvider, rows: SyncedArtist[] | SyncedChannel[]): Promise<void> {
   const compact = rows.slice(0, 30).map((r) => [r.id, r.name.slice(0, 40)]);

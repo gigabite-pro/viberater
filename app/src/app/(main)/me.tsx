@@ -2,7 +2,6 @@
 // your vibe as a 3D shape you can poke, and every connected source as a tile.
 import * as Linking from "expo-linking";
 import { router, useFocusEffect } from "expo-router";
-import * as WebBrowser from "expo-web-browser";
 import { useCallback, useState } from "react";
 import { Alert, Pressable, ScrollView, Switch, Text, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
@@ -14,6 +13,7 @@ import { VibeCard } from "@/components/vibe-card";
 import { VibeOrb } from "@/components/vibe-orb";
 import { api } from "@/lib/api";
 import { changeAvatar } from "@/lib/avatar";
+import { runConsent } from "@/lib/consent";
 import { SIMULATED_SOURCES } from "@/lib/demo-sources";
 import { getExtraSources } from "@/lib/extra-sources";
 import { saveSession, updateSession, useSession } from "@/lib/session";
@@ -35,10 +35,9 @@ interface Conn {
   calendar: boolean;
   gmail: boolean;
   youtube: boolean;
+  spotify: boolean;
   extra: string[];
 }
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const CAT_COLOR = { music: color.tomato, content: color.sunshine, irl: color.white } as const;
 
@@ -82,6 +81,7 @@ export default function Me() {
         calendar: Boolean(g && !g.placeholder && g.connected.calendar),
         gmail: Boolean(g && !g.placeholder && g.connected.gmail),
         youtube: Boolean(y && !y.placeholder && y.connected.youtube),
+        spotify: Boolean(y && !y.placeholder && y.connected.spotify),
         // Apps connected on this phone, plus the server-built ones on a demo account (those
         // live on the server, so they survive this phone's storage being reset).
         extra: [
@@ -116,8 +116,7 @@ export default function Me() {
       const returnUrl = Linking.createURL("me");
       const link = await api.googleLink(returnUrl, "gmail");
       if (link.redirectUrl && !link.alreadyConnected) {
-        await WebBrowser.openAuthSessionAsync(link.redirectUrl, returnUrl);
-        for (let i = 0; i < 6 && !(await api.googleStatus()).connected.gmail; i++) await sleep(1000);
+        await runConsent(link.redirectUrl, returnUrl, async () => (await api.googleStatus()).detail?.gmail);
       }
       haptic.success();
     } catch {
@@ -167,6 +166,7 @@ export default function Me() {
   const tiles: { key: string; label: string; glyph: string; on: boolean; onPress?: () => void; busy?: boolean }[] = [
     { key: "cal", label: "Calendar", glyph: "31", on: Boolean(conn?.calendar) },
     { key: "yt", label: "YouTube", glyph: "▶", on: Boolean(conn?.youtube), onPress: () => router.push("/sync") },
+    { key: "sp", label: "Spotify", glyph: "♫", on: Boolean(conn?.spotify), onPress: () => router.push("/sync") },
     { key: "gm", label: "Gmail", glyph: "@", on: Boolean(conn?.gmail), onPress: conn?.gmail ? undefined : connectGmail, busy: gmailBusy },
     ...(conn?.extra ?? []).map((x) => ({ key: x, label: x[0].toUpperCase() + x.slice(1), glyph: x[0].toUpperCase(), on: true })),
     { key: "more", label: "More apps", glyph: "+", on: false, onPress: () => router.push("/connect-more") },

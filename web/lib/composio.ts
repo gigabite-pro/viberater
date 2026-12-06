@@ -2,13 +2,17 @@
 // Google Calendar doubles as "Continue with Google": GOOGLECALENDAR_GET_CURRENT_USER gives
 // the signup identity (Composio is not an identity provider itself).
 //
-// PRIVACY RULES for this file: nothing fetched here is stored, cached or logged.
+// PRIVACY RULES for this file: nothing fetched here is stored, cached or logged (the only
+// in-memory cache is which Composio connected-account id is active, for a minute).
 // Errors are thrown as HttpError codes only, never with response bodies (they can
 // contain listening data or tokens).
 //
 // Placeholder mode: a provider with no COMPOSIO_API_KEY or no auth config id
 // "connects" instantly and serves the Toronto fixtures below, so demos never break.
-import { SYNC_ITEM_CAP, type SyncedArtist, type SyncedChannel, type SyncedTrack, type SyncProvider } from "@viberater/shared";
+import {
+  SYNC_ARTIST_CAP, SYNC_CHANNEL_CAP, SYNC_ITEM_CAP, SYNC_TRACK_CAP,
+  type ConnectionDetail, type SyncedArtist, type SyncedChannel, type SyncedTrack, type SyncFetchDetail, type SyncProvider,
+} from "@viberater/shared";
 import { HttpError } from "./http";
 
 const BASE = (process.env.COMPOSIO_BASE_URL ?? "https://backend.composio.dev/api/v3.1").replace(/\/$/, "");
@@ -82,30 +86,106 @@ interface ConnectedAccount {
   is_disabled?: boolean;
   toolkit?: { slug?: string };
   auth_config?: { id?: string };
+  status_reason?: string | null;
+  created_at?: string;
+  /** OAuth details Composio keeps; we only ever read `scope` (granted scopes). */
+  data?: { scope?: unknown };
+}
+
+/** Every connected account (any status) this user has on these providers' auth configs, newest first. */
+async function accountsFor(userId: string, providers: Toolkit[]): Promise<ConnectedAccount[]> {
+  const live = providers.filter(composioConfigured);
+  if (!live.length) return [];
+  const q = new URLSearchParams({ user_ids: userId, limit: "50" });
+  for (const p of live) q.append("auth_config_ids", authConfigId(p)!);
+  const { items } = await composio<{ items: ConnectedAccount[] }>(`/connected_accounts?${q}`);
+  return [...items].sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
+}
+
+const isActive = (a: ConnectedAccount) => a.status === "ACTIVE" && !a.is_disabled;
+
+/**
+ * The newest ACTIVE account per (provider, user), remembered for a minute so tool calls can
+ * name it explicitly (`connected_account_id`): deterministic even if the user ever holds two
+ * connections (e.g. after switching an auth config from managed to our own OAuth app).
+ */
+const activeCache = new Map<string, { at: number; account: ConnectedAccount | null }>();
+const ACTIVE_TTL_MS = 60_000;
+
+function remember(userId: string, provider: Toolkit, accounts: ConnectedAccount[]) {
+  const account = accounts.find((a) => a.auth_config?.id === authConfigId(provider) && isActive(a)) ?? null;
+  activeCache.set(`${provider}:${userId}`, { at: Date.now(), account });
+  return account;
+}
+
+export function forgetConnection(userId: string, provider: Toolkit) {
+  activeCache.delete(`${provider}:${userId}`);
+}
+
+async function activeAccount(userId: string, provider: Toolkit): Promise<ConnectedAccount | null> {
+  const hit = activeCache.get(`${provider}:${userId}`);
+  if (hit && Date.now() - hit.at < ACTIVE_TTL_MS) return hit.account;
+  return remember(userId, provider, await accountsFor(userId, [provider]));
+}
+
+/** Scopes the provider actually granted this connection, or null when Composio doesn't say. */
+async function grantedScopes(userId: string, provider: Toolkit): Promise<string[] | null> {
+  const scope = (await activeAccount(userId, provider).catch(() => null))?.data?.scope;
+  if (typeof scope === "string") return scope.split(/[\s,]+/).filter(Boolean);
+  if (Array.isArray(scope)) return scope.filter((x): x is string => typeof x === "string");
+  return null;
+}
+
+function detailOf(accounts: ConnectedAccount[], provider: Toolkit): ConnectionDetail {
+  const mine = accounts.filter((a) => a.auth_config?.id === authConfigId(provider));
+  if (mine.some(isActive)) return { state: "active" };
+  const newest = mine[0];
+  if (!newest) return { state: "none" };
+  const reason = newest.status_reason ?? "";
+  switch (newest.status) {
+    case "INITIALIZING":
+    case "INITIATED":
+      return { state: "pending" };
+    case "FAILED":
+      return { state: "failed", reason: /denied|access_denied|cancel/i.test(reason) ? "denied" : "error" };
+    case "EXPIRED":
+      // A link that was created but never opened expires too: that's "never connected".
+      return /before authorization/i.test(reason) ? { state: "none" } : { state: "expired" };
+    default:
+      return { state: "expired" }; // INACTIVE / REVOKED / disabled
+  }
+}
+
+/** Per-provider connection state (placeholder providers report active: fixtures serve them). */
+export async function connectionDetails(userId: string): Promise<Record<SyncProvider, ConnectionDetail>> {
+  const accounts = await accountsFor(userId, SYNC_PROVIDERS);
+  const out = {} as Record<SyncProvider, ConnectionDetail>;
+  for (const p of SYNC_PROVIDERS) {
+    if (!composioConfigured(p)) out[p] = { state: "active" };
+    else {
+      remember(userId, p, accounts);
+      out[p] = detailOf(accounts, p);
+    }
+  }
+  return out;
 }
 
 /** Which providers have an ACTIVE connected account for this user. */
 export async function connectionStatus(userId: string): Promise<Record<SyncProvider, boolean>> {
-  const out: Record<SyncProvider, boolean> = { spotify: false, youtube: false };
-  const live = SYNC_PROVIDERS.filter(composioConfigured);
-  for (const p of SYNC_PROVIDERS) if (!composioConfigured(p)) out[p] = true; // placeholder
-  if (live.length === 0) return out;
+  const d = await connectionDetails(userId);
+  return { spotify: d.spotify.state === "active", youtube: d.youtube.state === "active" };
+}
 
-  const q = new URLSearchParams();
-  q.append("user_ids", userId);
-  q.append("statuses", "ACTIVE");
-  for (const p of live) q.append("auth_config_ids", authConfigId(p)!);
-  const { items } = await composio<{ items: ConnectedAccount[] }>(`/connected_accounts?${q}`);
-
-  for (const p of live) {
-    out[p] = items.some(
-      (a) =>
-        a.status === "ACTIVE" &&
-        !a.is_disabled &&
-        (a.auth_config?.id === authConfigId(p) || a.toolkit?.slug === PROVIDERS[p].toolkit),
-    );
-  }
-  return out;
+/**
+ * Drop this user's connections on a provider's auth config, so a fresh consent can replace
+ * them (Composio's link() refuses a second ACTIVE account on one auth config). Used for
+ * "Reconnect": a revoked token, or to grant scopes added to the auth config later.
+ */
+export async function dropConnections(userId: string, provider: Toolkit): Promise<number> {
+  const mine = (await accountsFor(userId, [provider])).filter((a) => a.auth_config?.id === authConfigId(provider));
+  for (const a of mine) await composio(`/connected_accounts/${encodeURIComponent(a.id)}`, { method: "DELETE" });
+  forgetConnection(userId, provider);
+  return mine.length;
 }
 
 /**
@@ -114,6 +194,7 @@ export async function connectionStatus(userId: string): Promise<Record<SyncProvi
  * link goes through /api/sync/callback, which 302s back into the app.
  */
 export async function createConnectLink(userId: string, provider: Toolkit, callbackUrl?: string): Promise<string> {
+  forgetConnection(userId, provider);
   const res = await composio<{ redirect_url?: string }>("/connected_accounts/link", {
     body: { auth_config_id: authConfigId(provider), user_id: userId, ...(callbackUrl ? { callback_url: callbackUrl } : {}) },
   });
@@ -123,19 +204,51 @@ export async function createConnectLink(userId: string, provider: Toolkit, callb
 
 // ---------------------------------------------------------------- tools
 
+/**
+ * Tool failures, classified from the provider's error text (never logged or returned):
+ *   <p>_quota            shared/daily quota (Composio's managed YouTube app)
+ *   <p>_scope            the connection lacks a permission (reconnect after adding the scope)
+ *   spotify_not_allowlisted  Spotify app in Development Mode, user not on its allowlist
+ *   <p>_reauth           token revoked/expired: reconnect
+ *   youtube_no_channel   the Google account has no YouTube channel (so no subscriptions)
+ */
+function classifyToolError(provider: Toolkit, text: string): HttpError {
+  if (/quota|rateLimitExceeded|userRateLimit|\b429\b/i.test(text)) return new HttpError(429, `${provider}_quota`);
+  if (provider === "spotify" && /not be registered|not registered|developer\.spotify\.com\/dashboard|user may not/i.test(text)) {
+    return new HttpError(403, "spotify_not_allowlisted");
+  }
+  if (/insufficient (client )?scope|ACCESS_TOKEN_SCOPE_INSUFFICIENT|insufficientPermissions/i.test(text)) {
+    return new HttpError(403, `${provider}_scope`);
+  }
+  if (provider === "youtube" && /youtubeSignupRequired|subscriberNotFound|channelNotFound/i.test(text)) {
+    return new HttpError(404, "youtube_no_channel");
+  }
+  if (/invalid_grant|invalid access token|token (has )?(expired|been revoked)|UNAUTHENTICATED|"status":\s*401|\b401\b/i.test(text)) {
+    return new HttpError(401, `${provider}_reauth`);
+  }
+  return new HttpError(502, "composio_tool_failed");
+}
+
 async function executeTool(provider: Toolkit, slug: string, userId: string, args: Record<string, unknown>): Promise<unknown> {
   // v3.1 runs `latest` when no version is sent. Pin with COMPOSIO_TOOLKIT_VERSION_* if
   // a toolkit update ever changes the output shape mid-demo.
   const version = process.env[PROVIDERS[provider].versionEnv] || undefined;
+  const account = await activeAccount(userId, provider).catch(() => null);
   const res = await composio<{ data?: unknown; successful?: boolean; error?: unknown }>(`/tools/execute/${slug}`, {
-    body: { user_id: userId, arguments: args, ...(version ? { version } : {}) },
+    body: {
+      user_id: userId,
+      ...(account ? { connected_account_id: account.id } : {}),
+      arguments: args,
+      ...(version ? { version } : {}),
+    },
   });
   if (!res.successful) {
-    // `error` text is never logged or returned; only classified. Composio's managed apps
-    // share provider quotas (YouTube especially), so surface that case distinctly.
+    // `error` text is never logged or returned; only classified.
     const text = typeof res.error === "string" ? res.error : JSON.stringify(res.error ?? "");
-    if (/quota|rateLimitExceeded|userRateLimit|429/i.test(text)) throw new HttpError(429, `${provider}_quota`);
-    throw new HttpError(502, "composio_tool_failed");
+    const err = classifyToolError(provider, text);
+    console.warn(`composio tool ${slug} -> ${err.code}`);
+    if (err.status === 401) forgetConnection(userId, provider);
+    throw err;
   }
   return res.data;
 }
@@ -145,7 +258,7 @@ function findItems(data: unknown, depth = 0): unknown[] {
   if (!data || typeof data !== "object" || depth > 3) return [];
   const obj = data as Record<string, unknown>;
   if (Array.isArray(obj.items)) return obj.items;
-  for (const key of ["response_data", "data", "body", "result"]) {
+  for (const key of ["response_data", "data", "body", "result", "artists"]) {
     const found = findItems(obj[key], depth + 1);
     if (found.length) return found;
   }
@@ -154,22 +267,143 @@ function findItems(data: unknown, depth = 0): unknown[] {
 
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v : undefined);
 
-export async function fetchSpotifyArtists(userId: string): Promise<SyncedArtist[]> {
-  const data = await executeTool("spotify", "SPOTIFY_GET_USER_S_TOP_ARTISTS", userId, {
-    time_range: "medium_term",
-    limit: SYNC_ITEM_CAP,
-  });
+function parseArtist(raw: unknown): SyncedArtist | null {
+  const a = raw as { id?: unknown; name?: unknown; genres?: unknown };
+  const id = str(a?.id);
+  const name = str(a?.name);
+  if (!id || !name) return null;
+  // `genres` is deprecated by Spotify and often empty for Dev Mode apps; the model covers the gap.
+  const genres = Array.isArray(a.genres) ? a.genres.filter((g): g is string => typeof g === "string").slice(0, 10) : [];
+  return genres.length ? { id, name, genres } : { id, name };
+}
+
+function parseTrack(raw: unknown): SyncedTrack | null {
+  const t = raw as { id?: unknown; name?: unknown; artists?: unknown; album?: { name?: unknown } };
+  const id = str(t?.id);
+  const name = str(t?.name);
+  if (!id || !name) return null;
+  const artists = Array.isArray(t.artists)
+    ? t.artists.map((a) => str((a as { name?: unknown })?.name)).filter((n): n is string => Boolean(n))
+    : [];
+  const album = str(t.album?.name);
+  return album ? { id, name, artists, album } : { id, name, artists };
+}
+
+/** Main artists of tracks as artist entries (id from the track's first credited artist). */
+function trackArtists(raws: unknown[]): SyncedArtist[] {
   const out: SyncedArtist[] = [];
-  for (const raw of findItems(data)) {
-    const a = raw as { id?: unknown; name?: unknown; genres?: unknown };
-    const id = str(a.id);
-    const name = str(a.name);
-    if (!id || !name) continue;
-    // `genres` is deprecated by Spotify and often empty for Dev Mode apps; the model covers the gap.
-    const genres = Array.isArray(a.genres) ? a.genres.filter((g): g is string => typeof g === "string").slice(0, 10) : [];
-    out.push(genres.length ? { id, name, genres } : { id, name });
+  for (const raw of raws) {
+    const first = (raw as { artists?: unknown })?.artists;
+    const a = Array.isArray(first) ? parseArtist(first[0]) : null;
+    if (a) out.push(a);
   }
-  return out.slice(0, SYNC_ITEM_CAP);
+  return out;
+}
+
+const nameKey = (n: string) => n.trim().toLowerCase().replace(/\s+/g, " ");
+
+/**
+ * Ranked merge: each list adds weight × (1 − position/length) per artist, so an artist in
+ * your medium AND long-term top lists outranks a one-week fling. Deduped by normalized name
+ * (the phone hashes artists by name too).
+ */
+function rankArtists(lists: { weight: number; items: SyncedArtist[] }[], cap: number): SyncedArtist[] {
+  const score = new Map<string, { artist: SyncedArtist; score: number; first: number }>();
+  let order = 0;
+  for (const { weight, items } of lists) {
+    items.forEach((a, i) => {
+      const k = nameKey(a.name);
+      const s = weight * (1 - i / Math.max(items.length, 1));
+      const hit = score.get(k);
+      if (hit) {
+        hit.score += s;
+        if (!hit.artist.genres?.length && a.genres?.length) hit.artist = { ...hit.artist, genres: a.genres };
+      } else score.set(k, { artist: a, score: s, first: order++ });
+    });
+  }
+  return [...score.values()].sort((x, y) => y.score - x.score || x.first - y.first).slice(0, cap).map((x) => x.artist);
+}
+
+/** Top artists, one time range (the server-built demo profile uses medium_term, 30). */
+export async function fetchSpotifyArtists(userId: string, timeRange = "medium_term", limit = SYNC_ITEM_CAP): Promise<SyncedArtist[]> {
+  const data = await executeTool("spotify", "SPOTIFY_GET_USER_S_TOP_ARTISTS", userId, { time_range: timeRange, limit });
+  return findItems(data).map(parseArtist).filter((a): a is SyncedArtist => a !== null).slice(0, limit);
+}
+
+export async function fetchSpotifyTracks(userId: string, timeRange = "medium_term", limit = SYNC_ITEM_CAP): Promise<SyncedTrack[]> {
+  const data = await executeTool("spotify", "SPOTIFY_GET_USER_S_TOP_TRACKS", userId, { time_range: timeRange, limit });
+  return findItems(data).map(parseTrack).filter((t): t is SyncedTrack => t !== null).slice(0, limit);
+}
+
+/**
+ * Everything Spotify lets this connection read, merged: top artists over the last 4 weeks,
+ * 6 months and all time (short_term is often empty for light listeners), followed artists
+ * and recently played (only when the connection was granted those scopes), and top songs.
+ * Fails only if NO artist list could be read (so "not allowlisted" still surfaces).
+ */
+export async function fetchSpotifyTaste(
+  userId: string,
+): Promise<{ artists: SyncedArtist[]; tracks: SyncedTrack[]; detail: SyncFetchDetail }> {
+  const scopes = await grantedScopes(userId, "spotify");
+  const may = (s: string) => scopes === null || scopes.includes(s);
+  const optional = <T,>(scope: string, run: () => Promise<T[]>): Promise<T[] | "no_scope"> =>
+    may(scope)
+      ? run().catch((e: unknown) => {
+          if (e instanceof HttpError && e.code === "spotify_scope") return "no_scope" as const;
+          throw e;
+        })
+      : Promise.resolve("no_scope" as const);
+
+  const [short, medium, long, tShort, tMedium, followed, recent] = await Promise.allSettled([
+    fetchSpotifyArtists(userId, "short_term", 50),
+    fetchSpotifyArtists(userId, "medium_term", 50),
+    fetchSpotifyArtists(userId, "long_term", 50),
+    fetchSpotifyTracks(userId, "short_term", 50),
+    fetchSpotifyTracks(userId, "medium_term", 50),
+    optional("user-follow-read", async () => {
+      const data = await executeTool("spotify", "SPOTIFY_GET_FOLLOWED_ARTISTS", userId, { type: "artist", limit: 50 });
+      return findItems(data).map(parseArtist).filter((a): a is SyncedArtist => a !== null);
+    }),
+    optional("user-read-recently-played", async () =>
+      findItems(await executeTool("spotify", "SPOTIFY_GET_RECENTLY_PLAYED_TRACKS", userId, { limit: 50 }))
+        .map((x) => (x as { track?: unknown })?.track)
+        .filter(Boolean),
+    ),
+  ]);
+  const ranges = [short, medium, long];
+  if (ranges.every((r) => r.status === "rejected")) throw (medium as PromiseRejectedResult).reason;
+  const ok = <T,>(r: PromiseSettledResult<T[]>): T[] => (r.status === "fulfilled" ? r.value : []);
+  const opt = <T,>(r: PromiseSettledResult<T[] | "no_scope">): T[] | "no_scope" =>
+    r.status === "fulfilled" ? r.value : [];
+
+  const followedList = opt(followed);
+  const recentRaw = opt(recent);
+  const recentTracks = recentRaw === "no_scope" ? [] : recentRaw.map(parseTrack).filter((t): t is SyncedTrack => t !== null);
+  const artists = rankArtists(
+    [
+      { weight: 1.2, items: ok(medium) },
+      { weight: 1.0, items: ok(short) },
+      { weight: 0.9, items: ok(long) },
+      { weight: 0.6, items: followedList === "no_scope" ? [] : followedList },
+      { weight: 0.5, items: recentRaw === "no_scope" ? [] : trackArtists(recentRaw) },
+    ],
+    SYNC_ARTIST_CAP,
+  );
+  const seen = new Set<string>();
+  const tracks = [...ok(tShort), ...ok(tMedium), ...recentTracks]
+    .filter((t) => !seen.has(t.id) && Boolean(seen.add(t.id)))
+    .slice(0, SYNC_TRACK_CAP);
+  return {
+    artists,
+    tracks,
+    detail: {
+      shortTerm: ok(short).length,
+      mediumTerm: ok(medium).length,
+      longTerm: ok(long).length,
+      followed: followedList === "no_scope" ? "no_scope" : followedList.length,
+      recentlyPlayed: recentRaw === "no_scope" ? "no_scope" : recentTracks.length,
+    },
+  };
 }
 
 /**
@@ -197,40 +431,7 @@ async function lastSuccessfulFromLogs(userId: string, slug: string): Promise<unk
   return detail.data?.response?.body?.data ?? null;
 }
 
-export async function fetchSpotifyTracks(userId: string): Promise<SyncedTrack[]> {
-  const data = await executeTool("spotify", "SPOTIFY_GET_USER_S_TOP_TRACKS", userId, {
-    time_range: "medium_term",
-    limit: SYNC_ITEM_CAP,
-  });
-  const out: SyncedTrack[] = [];
-  for (const raw of findItems(data)) {
-    const t = raw as { id?: unknown; name?: unknown; artists?: unknown; album?: { name?: unknown } };
-    const id = str(t.id);
-    const name = str(t.name);
-    if (!id || !name) continue;
-    const artists = Array.isArray(t.artists)
-      ? t.artists.map((a) => str((a as { name?: unknown })?.name)).filter((n): n is string => Boolean(n))
-      : [];
-    const album = str(t.album?.name);
-    out.push(album ? { id, name, artists, album } : { id, name, artists });
-  }
-  return out.slice(0, SYNC_ITEM_CAP);
-}
-
-export async function fetchYoutubeChannels(userId: string): Promise<SyncedChannel[]> {
-  let data: unknown;
-  try {
-    data = await executeTool("youtube", "YOUTUBE_LIST_USER_SUBSCRIPTIONS", userId, {
-      part: "snippet",
-      maxResults: SYNC_ITEM_CAP,
-    });
-  } catch (e) {
-    // Composio's managed YouTube app shares one Google quota across all its customers.
-    // Fall back to this user's last good result from Composio's own execution logs.
-    if (!(e instanceof HttpError && e.code === "youtube_quota")) throw e;
-    data = await lastSuccessfulFromLogs(userId, "YOUTUBE_LIST_USER_SUBSCRIPTIONS").catch(() => null);
-    if (!data) throw e;
-  }
+function parseChannels(data: unknown): SyncedChannel[] {
   const out: SyncedChannel[] = [];
   for (const raw of findItems(data)) {
     const s = (raw as { snippet?: { title?: unknown; resourceId?: { channelId?: unknown } } }).snippet;
@@ -238,17 +439,63 @@ export async function fetchYoutubeChannels(userId: string): Promise<SyncedChanne
     const name = str(s?.title);
     if (id && name) out.push({ id, name });
   }
-  return out.slice(0, SYNC_ITEM_CAP);
+  return out;
+}
+
+/**
+ * YouTube subscriptions, paged 50 at a time up to `max` (1 quota unit per page). If the
+ * shared quota blocks page 1, falls back to this user's last good result in Composio's logs
+ * (only works for someone who synced before); a later page failing keeps what we have.
+ */
+export async function fetchYoutubeSubscriptions(
+  userId: string,
+  max = SYNC_CHANNEL_CAP,
+): Promise<{ channels: SyncedChannel[]; detail: SyncFetchDetail }> {
+  const channels: SyncedChannel[] = [];
+  let pageToken: string | undefined;
+  let pages = 0;
+  do {
+    let data: unknown;
+    try {
+      data = await executeTool("youtube", "YOUTUBE_LIST_USER_SUBSCRIPTIONS", userId, {
+        part: "snippet",
+        maxResults: Math.min(50, max - channels.length),
+        ...(pageToken ? { pageToken } : {}),
+      });
+    } catch (e) {
+      if (pages > 0) break; // keep the pages we already have
+      if (!(e instanceof HttpError && e.code === "youtube_quota")) throw e;
+      const logged = await lastSuccessfulFromLogs(userId, "YOUTUBE_LIST_USER_SUBSCRIPTIONS").catch(() => null);
+      if (!logged) throw e;
+      return { channels: parseChannels(logged).slice(0, max), detail: { pages: 0, fromLogs: true } };
+    }
+    pages++;
+    channels.push(...parseChannels(data));
+    pageToken = findValue(data, ["nextPageToken"], () => true);
+  } while (pageToken && channels.length < max && pages < 4);
+  const seen = new Set<string>();
+  const unique = channels.filter((c) => !seen.has(c.id) && Boolean(seen.add(c.id)));
+  return { channels: unique.slice(0, max), detail: { pages } };
+}
+
+/** One page of 30 (the server-built demo profile depends on this exact list). */
+export async function fetchYoutubeChannels(userId: string): Promise<SyncedChannel[]> {
+  return (await fetchYoutubeSubscriptions(userId, SYNC_ITEM_CAP)).channels;
 }
 
 // ---------------------------------------------------------------- google (calendar)
 
 /** ACTIVE connection for this user on a Google toolkit? (Placeholder mode: never.) */
 export async function googleConnected(userId: string, product: "google" | "gmail" = "google"): Promise<boolean> {
-  if (!composioConfigured(product)) return false;
-  const q = new URLSearchParams({ user_ids: userId, statuses: "ACTIVE", auth_config_ids: authConfigId(product)! });
-  const { items } = await composio<{ items: ConnectedAccount[] }>(`/connected_accounts?${q}`);
-  return items.some((a) => a.status === "ACTIVE" && !a.is_disabled);
+  return (await googleDetail(userId, product)).state === "active";
+}
+
+/** Connection state on a Google toolkit (fresh from Composio, so it's safe to poll). */
+export async function googleDetail(userId: string, product: "google" | "gmail" = "google"): Promise<ConnectionDetail> {
+  if (!composioConfigured(product)) return { state: "none" };
+  const accounts = await accountsFor(userId, [product]);
+  remember(userId, product, accounts);
+  return detailOf(accounts, product);
 }
 
 /** Tool output shapes aren't documented: unwrap JSON strings and common wrappers. */
@@ -291,13 +538,29 @@ export interface GoogleIdentity {
   name: string | null;
 }
 
-/** Signup identity via GOOGLECALENDAR_GET_CURRENT_USER (email + display name, no photo). */
+/**
+ * Signup identity. GOOGLECALENDAR_GET_CURRENT_USER still executes but was dropped from
+ * Composio's tool list (Dec 2026), so fall back to the primary calendar, whose id is the
+ * account's email. Google's calendar API has no display name (display_name is the email),
+ * so `name` is usually null and the app asks for a first name.
+ */
 export async function getGoogleIdentity(userId: string): Promise<GoogleIdentity> {
-  const data = unwrap(await executeTool("google", "GOOGLECALENDAR_GET_CURRENT_USER", userId, {}));
-  const email = findValue(data, ["email", "emailAddress", "id", "calendarId", "primaryCalendarId"], isEmail);
-  if (!email) throw new HttpError(502, "google_no_email");
-  const name = findValue(data, ["displayName", "name", "display_name", "summary"], (v) => !isEmail(v) && v.length <= 80);
-  return { email: email.toLowerCase(), name: name ?? null };
+  const read = (data: unknown): GoogleIdentity | null => {
+    const d = unwrap(data);
+    const email = findValue(d, ["email", "emailAddress", "account_id", "id", "calendarId", "primary_calendar_id", "primaryCalendarId"], isEmail);
+    if (!email) return null;
+    const name = findValue(d, ["displayName", "display_name", "name"], (v) => !isEmail(v) && v.length <= 80);
+    return { email: email.toLowerCase(), name: name ?? null };
+  };
+  try {
+    const hit = read(await executeTool("google", "GOOGLECALENDAR_GET_CURRENT_USER", userId, {}));
+    if (hit) return hit;
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 401) throw e; // token problem: the fallback would fail too
+  }
+  const hit = read(await executeTool("google", "GOOGLECALENDAR_GET_CALENDAR", userId, { calendar_id: "primary" }));
+  if (!hit) throw new HttpError(502, "google_no_email");
+  return hit;
 }
 
 export interface CalendarContact {

@@ -12,6 +12,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { border, color, font, heatColor, radius, shadowOffset, space } from "@/theme";
+import { OFFER_BADGE } from "@viberater/shared";
 import { haptic } from "@/lib/haptics";
 import { sound } from "@/lib/sounds";
 
@@ -252,5 +253,27 @@ export function Chip({ label, active, onPress, weight }: { label: string; active
         </Text>
       ) : null}
     </Pressable>
+  );
+}
+
+/** "🎟️ 20% off for Vibe-Rater members" — the fan offer, same words everywhere (see shared/src/offer.ts). */
+export function OfferBadge({ style, label }: { style?: StyleProp<ViewStyle>; label?: string }) {
+  return (
+    <View
+      style={[
+        {
+          alignSelf: "flex-start",
+          paddingVertical: space(1.5),
+          paddingHorizontal: space(3),
+          borderRadius: radius.pill,
+          borderWidth: border,
+          borderColor: color.ink,
+          backgroundColor: color.sunshine,
+        },
+        style,
+      ]}
+    >
+      <Text style={{ fontFamily: font.black, fontSize: 13, color: color.ink }}>{label ?? OFFER_BADGE}</Text>
+    </View>
   );
 }

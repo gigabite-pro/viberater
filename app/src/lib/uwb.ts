@@ -43,6 +43,10 @@ export interface UwbState {
   /** Debug: where the direction came from, and ARKit tracking. */
   dirSource: string | null;
   tracking: string | null;
+  /** Camera permission (camera assistance = the arrow on iPhone 14+). */
+  camAuth: string | null;
+  /** Last native session error, for the status line. */
+  lastError: string | null;
 }
 
 const INITIAL: UwbState = {
@@ -55,7 +59,47 @@ const INITIAL: UwbState = {
   coach: [],
   dirSource: null,
   tracking: null,
+  camAuth: null,
+  lastError: null,
 };
+
+/** Native helpers that older builds don't have: call them only if present. */
+function camAuthNow(): string | null {
+  const ni = NearbyInteraction as unknown as { cameraAuth?: () => string } | null;
+  try {
+    return ni?.cameraAuth ? ni.cameraAuth() : null;
+  } catch {
+    return null;
+  }
+}
+function lastNativeError(): string | null {
+  const ni = NearbyInteraction as unknown as { lastError?: () => string | null } | null;
+  try {
+    return ni?.lastError ? ni.lastError() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** On iPhone 14+ the arrow needs camera assistance: ask for the camera before starting,
+ *  so iOS shows the prompt instead of Find silently running without direction. */
+async function ensureCameraForDirection(): Promise<void> {
+  const caps = uwbCapabilities();
+  if (!caps || caps.direction || !caps.cameraAssistance) return;
+  const ni = NearbyInteraction as unknown as { requestCamera?: () => Promise<boolean> } | null;
+  if (camAuthNow() === "notDetermined" && ni?.requestCamera) await ni.requestCamera().catch(() => false);
+}
+
+// Tokens the other phone posted back to me as an ANSWER while I was finding them. After I
+// close Find, my responder must not mistake those for "they're finding me", or the two
+// phones answer each other forever (and the "X is finding you" pill never goes away).
+// A real new search from them always comes with a fresh token (their session restarts).
+const answerTokens = new Set<string>();
+const answerKey = (peerId: string, token: string) => `${peerId}:${token}`;
+function rememberAnswer(peerId: string, token: string) {
+  answerTokens.add(answerKey(peerId, token));
+  if (answerTokens.size > 50) answerTokens.delete(answerTokens.values().next().value as string);
+}
 
 // A phone runs ONE Nearby Interaction session. While a Find screen is open it owns it;
 // otherwise the background responder (useUwbResponder) may use it to answer whoever is
@@ -109,12 +153,15 @@ export function useUwb(peerId: string): UwbState {
     const startWith = async (token: string) => {
       peerToken = token;
       try {
+        await ensureCameraForDirection();
         const r = await ni.start(token, {});
-        patch({ phase: "connecting", cameraAssistance: r.cameraAssistance });
+        patch({ phase: "connecting", cameraAssistance: r.cameraAssistance, camAuth: camAuthNow(), lastError: lastNativeError() });
       } catch {
         peerToken = null; // bad/old token: try again on the next poll
       }
     };
+    // Ask for the camera as soon as Find opens (not only once their phone answers).
+    void ensureCameraForDirection().then(() => patch({ camAuth: camAuthNow() }));
 
     const tick = async () => {
       if (!alive || finished) return;
@@ -127,6 +174,7 @@ export function useUwb(peerId: string): UwbState {
             : await api.uwbGet(peerId);
         if (!alive) return;
         const theirs = res.peer?.token ?? null;
+        if (theirs) rememberAnswer(peerId, theirs);
         if (theirs && theirs !== peerToken) await startWith(theirs);
         if (!theirs && !peerToken) patch({ phase: "waiting" });
       } catch (e) {
@@ -149,6 +197,7 @@ export function useUwb(peerId: string): UwbState {
       }),
       ni.addListener("onState", (st) => {
         if (st.cameraAssistance != null) patch({ cameraAssistance: st.cameraAssistance });
+        patch({ lastError: lastNativeError(), camAuth: camAuthNow() });
         if (st.state === "peerRemoved" && st.reason === "peerEnded") {
           // They left Find or their session restarted: wait for their next token.
           peerToken = null;
@@ -247,8 +296,10 @@ export function useUwbResponder(enabled: boolean): string | null {
       if (!alive || !foreground || findClaim || busy) return;
       busy = true;
       try {
-        const { finders } = await api.uwbIncoming();
+        const { finders: all } = await api.uwbIncoming();
         if (!alive || findClaim) return;
+        // Skip answers to my own (now closed) searches: see answerTokens.
+        const finders = all.filter((x) => !answerTokens.has(answerKey(x.id, x.token)));
         const f = finders[0] ?? null;
         if (!f || (peer && peer.id !== f.id)) drop(true); // they closed Find / someone else now
         if (!f) return;

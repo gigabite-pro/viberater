@@ -7,26 +7,24 @@ import { firstName, HttpError } from "./http";
 const FRESH_S = 120;
 const BEACON_S = 20;
 
-// Dev, one phone: stand-ins that walk toward you. Kept in memory (dev server only):
-// each time you look them up, they've moved closer by speed × elapsed, with a little wobble.
-interface Walker { toward: string; speed: number; last: number }
-const g = globalThis as unknown as { vrWalkers?: Map<string, Walker> };
-const walkers = (g.vrWalkers ??= new Map<string, Walker>());
-
+// Dev, one phone: stand-ins that walk toward you (a dev_walkers row, so it works on Vercel's
+// many instances): each time you look them up, they've moved closer by speed × elapsed, with a
+// little wobble.
 async function stepWalker(otherId: string, meId: string) {
-  const w = walkers.get(otherId);
-  if (!w || w.toward !== meId) return;
+  const [w] = await sql<{ speed: number; dt: number }[]>`
+    update dev_walkers d set last_at = now() from (select last_at from dev_walkers where user_id = ${otherId} for update) old
+     where d.user_id = ${otherId} and d.toward = ${meId}
+     returning d.speed, least(extract(epoch from now() - old.last_at), 10)::float8 as dt`;
+  if (!w) return;
   const [mine] = await sql<{ lat: number; lng: number }[]>`select lat, lng from event_locations where user_id = ${meId}`;
   const [theirs] = await sql<{ lat: number; lng: number }[]>`select lat, lng from event_locations where user_id = ${otherId}`;
   if (!mine || !theirs) return;
-  const now = Date.now();
-  const dt = Math.min((now - w.last) / 1000, 10);
-  w.last = now;
+  const dt = w.dt;
   const mPerLat = 111_320, mPerLng = 111_320 * Math.cos((mine.lat * Math.PI) / 180);
   const dy = (mine.lat - theirs.lat) * mPerLat, dx = (mine.lng - theirs.lng) * mPerLng;
   const dist = Math.hypot(dx, dy);
   if (dist < 4) {
-    walkers.delete(otherId);
+    await sql`delete from dev_walkers where user_id = ${otherId}`;
     await sql`insert into beacons (from_user, to_user, until) values (${otherId}, ${meId}, now() + make_interval(secs => ${BEACON_S}))
               on conflict (from_user, to_user) do update set until = excluded.until`;
     return;
@@ -110,8 +108,10 @@ export async function devPlace(me: UserRow, otherId: string, meters: number, bea
     values (${otherId}, ${mine.lure_id}, ${mine.lat + dLat}, ${mine.lng + dLng}, 8, now())
     on conflict (user_id) do update set lure_id = excluded.lure_id, lat = excluded.lat, lng = excluded.lng,
       accuracy_m = excluded.accuracy_m, updated_at = now()`;
-  if (walk) walkers.set(otherId, { toward: me.id, speed: 1.5, last: Date.now() });
-  else walkers.delete(otherId);
+  if (walk) {
+    await sql`insert into dev_walkers (user_id, toward, speed, last_at) values (${otherId}, ${me.id}, 1.5, now())
+              on conflict (user_id) do update set toward = excluded.toward, speed = excluded.speed, last_at = now()`;
+  } else await sql`delete from dev_walkers where user_id = ${otherId}`;
   if (beaconMe) {
     await sql`insert into beacons (from_user, to_user, until) values (${otherId}, ${me.id}, now() + make_interval(secs => ${BEACON_S}))
               on conflict (from_user, to_user) do update set until = excluded.until`;

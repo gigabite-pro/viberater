@@ -1,7 +1,11 @@
-// The 20-second bump photo. Opens right after two phones pair: a selfie camera with a big
+// The 20-second bump photo. Opens right after two phones pair. Only ONE of the two phones
+// takes it (whoever's user id sorts first; both phones work that out the same way), so
+// there's one shared selfie instead of two shots where the last upload silently wins. The
+// other phone shows "X is taking the photo" and picks the picture up when it lands, with
+// "I'll take it instead" in case they skip. The photographer gets a selfie camera with a big
 // countdown. Skipping or running out of time changes nothing (you're still connected).
 // Taking it saves the photo on the connection, makes it a warm intro bridge, and at an
-// event with a creator perk, unlocks that perk for both of you.
+// event, shows your member perk (20% off, unlocked when you checked in) and texts it to both.
 import { CameraView, useCameraPermissions, type CameraType } from "expo-camera";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import { useEffect, useRef, useState } from "react";
@@ -10,38 +14,94 @@ import Animated, { ZoomIn } from "react-native-reanimated";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Body, ChunkyButton } from "@/components/ui";
 import { api, ApiError, type BumpPerk } from "@/lib/api";
+import { avatarSrc } from "@/lib/avatar";
 import { haptic } from "@/lib/haptics";
 import { sound } from "@/lib/sounds";
 import { border, color, font, radius, space } from "@/theme";
 
 const SECONDS = 20;
+/** The waiting phone gives the photographer a little extra for upload time. */
+const WAIT_SECONDS = SECONDS + 6;
+const POLL_MS = 2000;
 
 export interface SnapResult {
   uri: string;
   perk: BumpPerk | null;
 }
 
-type Phase = "camera" | "uploading" | "done" | "timeout" | "failed";
+type Phase = "camera" | "waiting" | "uploading" | "done" | "timeout" | "failed";
+
+/** Both phones agree on who shoots without talking: the lower user id. */
+export function iTakeThePhoto(myId: string | null | undefined, partnerId: string): boolean {
+  return !myId || myId < partnerId;
+}
 
 export function BumpSnap({
   partner,
+  myId,
   onClose,
 }: {
   partner: { id: string; name: string } | null;
+  /** My user id: decides which of the two phones takes the photo. */
+  myId?: string | null;
   onClose: (result: SnapResult | null) => void;
 }) {
   const [perm, requestPerm] = useCameraPermissions();
   const cam = useRef<CameraView>(null);
   const [left, setLeft] = useState(SECONDS);
-  const [phase, setPhase] = useState<Phase>("camera");
+  const [phase, setPhase] = useState<Phase>(() => (partner && !iTakeThePhoto(myId, partner.id) ? "waiting" : "camera"));
+  const [waitLeft, setWaitLeft] = useState(WAIT_SECONDS);
   const [facing, setFacing] = useState<CameraType>("front");
   const [result, setResult] = useState<SnapResult | null>(null);
   const open = partner !== null;
 
   // The parent remounts this per partner (key), so state starts fresh each bump.
   useEffect(() => {
-    if (open && perm && !perm.granted && perm.canAskAgain) void requestPerm();
-  }, [open, perm, requestPerm]);
+    if (open && phase === "camera" && perm && !perm.granted && perm.canAskAgain) void requestPerm();
+  }, [open, phase, perm, requestPerm]);
+
+  // Waiting phone: watch for the photographer's photo to land on our connection.
+  useEffect(() => {
+    if (!open || phase !== "waiting" || !partner) return;
+    let alive = true;
+    let before: string | null | undefined; // the photo we already had (an earlier bump)
+    const check = async () => {
+      try {
+        const g = await api.graph();
+        const url = g.friends.find((f) => f.id === partner.id)?.photoUrl ?? null;
+        if (!alive) return;
+        if (before === undefined) {
+          before = url;
+          return;
+        }
+        if (url && url !== before) {
+          const uri = avatarSrc(url);
+          if (!uri) return;
+          setResult({ uri, perk: null });
+          setPhase("done");
+          void haptic.celebrate();
+        }
+      } catch {
+        // keep waiting; the next poll retries
+      }
+    };
+    void check();
+    const poll = setInterval(check, POLL_MS);
+    const tick = setInterval(() => {
+      setWaitLeft((s) => {
+        if (s <= 1) {
+          setPhase((p) => (p === "waiting" ? "timeout" : p));
+          return 0;
+        }
+        return s - 1;
+      });
+    }, 1000);
+    return () => {
+      alive = false;
+      clearInterval(poll);
+      clearInterval(tick);
+    };
+  }, [open, phase, partner]);
 
   // The countdown only runs while the camera is up.
   useEffect(() => {
@@ -63,12 +123,10 @@ export function BumpSnap({
   // The captured shot, kept so a failed upload can be retried without re-shooting.
   const shot = useRef<{ uri: string; base64: string } | null>(null);
   const [hasShot, setHasShot] = useState(false);
-  const [why, setWhy] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const fail = (stage: string, err: unknown) => {
     const msg = `${stage}: ${err instanceof Error ? `${err.name} ${err.message}` : String(err)}`;
     console.warn("bump photo failed", msg);
-    setWhy(msg);
     setPhase("failed");
     haptic.error();
   };
@@ -128,26 +186,28 @@ export function BumpSnap({
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" }}>
             <View style={{ flex: 1, gap: space(1) }}>
               <Text style={{ fontFamily: font.black, fontSize: 28, color: color.white, letterSpacing: -0.5 }}>
-                Snap a pic with {partner?.name ?? "them"}!
+                {phase === "waiting" ? `${partner?.name ?? "They"}'s taking the photo` : `Snap a pic with ${partner?.name ?? "them"}!`}
               </Text>
               <Text style={{ fontFamily: font.bold, fontSize: 14, color: color.white, opacity: 0.85 }}>
-                Optional. It saves the moment and makes them a warm intro.
+                {phase === "waiting"
+                  ? "Lean in and smile at their phone. It lands here for both of you."
+                  : "Optional. It saves the moment and makes them a warm intro."}
               </Text>
             </View>
-            {phase === "camera" ? (
+            {phase === "camera" || phase === "waiting" ? (
               <View
                 style={{
                   width: 74,
                   height: 74,
                   borderRadius: 37,
                   borderWidth: 4,
-                  borderColor: left <= 5 ? color.tomato : color.sunshine,
+                  borderColor: (phase === "waiting" ? waitLeft : left) <= 5 ? color.tomato : color.sunshine,
                   backgroundColor: "rgba(0,0,0,0.45)",
                   alignItems: "center",
                   justifyContent: "center",
                 }}
               >
-                <Text style={{ fontFamily: font.monoBold, fontSize: 30, color: color.white }}>{left}</Text>
+                <Text style={{ fontFamily: font.monoBold, fontSize: 30, color: color.white }}>{phase === "waiting" ? waitLeft : left}</Text>
               </View>
             ) : null}
           </View>
@@ -158,13 +218,16 @@ export function BumpSnap({
               <Body style={{ color: color.white, textAlign: "center" }}>No camera access, no problem. You&apos;re still connected.</Body>
             ) : null}
             {phase === "uploading" ? <ActivityIndicator color={color.white} size="large" /> : null}
+            {phase === "waiting" ? (
+              <View style={{ alignItems: "center", gap: space(3) }}>
+                <Text style={{ fontSize: 64 }}>📸</Text>
+                <ActivityIndicator color={color.sunshine} />
+              </View>
+            ) : null}
             {phase === "timeout" || phase === "failed" ? (
               <Body style={{ color: color.white, textAlign: "center" }}>
-                {phase === "timeout" ? "Time's up." : "That one didn't save."} You and {partner?.name} are still connected.
+                {phase === "timeout" ? (waitLeft === 0 ? "No photo this time." : "Time's up.") : "That one didn't save."} You and {partner?.name} are still connected.
               </Body>
-            ) : null}
-            {__DEV__ && phase === "failed" && why ? (
-              <Text style={{ fontFamily: font.mono, fontSize: 11, color: color.sunshine, textAlign: "center" }}>{why}</Text>
             ) : null}
             {phase === "done" && result ? (
               <Animated.View entering={ZoomIn.springify().damping(11)} style={{ alignItems: "center", gap: space(4), alignSelf: "stretch" }}>
@@ -179,10 +242,12 @@ export function BumpSnap({
                 {result.perk ? (
                   <View style={{ alignSelf: "stretch", backgroundColor: color.sunshine, borderWidth: border, borderColor: color.ink, borderRadius: radius.lg, padding: space(4), gap: space(2) }}>
                     <Text style={{ fontFamily: font.monoBold, fontSize: 12, color: color.ink }}>
-                      🎁 {result.perk.creator.toUpperCase()} UNLOCKED · {result.perk.event.toUpperCase()}
+                      🎟️ {result.perk.creator.toUpperCase()}&apos;S COMMUNITY · VIBE-RATER MEMBERS
                     </Text>
                     <Text style={{ fontFamily: font.black, fontSize: 20, color: color.ink }}>{result.perk.title}</Text>
-                    <Text style={{ fontFamily: font.medium, fontSize: 14, color: color.ink }}>You both got it. Check your texts.</Text>
+                    <Text style={{ fontFamily: font.medium, fontSize: 14, color: color.ink }}>
+                      You both have it. Show it at the door, and this pic is your warm intro.
+                    </Text>
                     {result.perk.url ? (
                       <ChunkyButton title="Open it" variant="ink" small onPress={() => void Linking.openURL(result.perk!.url!)} />
                     ) : null}
@@ -215,6 +280,19 @@ export function BumpSnap({
               >
                 <Text style={{ fontFamily: font.bold, fontSize: 17, color: color.white }}>Flip</Text>
               </Pressable>
+            </View>
+          ) : phase === "waiting" ? (
+            <View style={{ gap: space(3) }}>
+              <ChunkyButton
+                title="I'll take it instead"
+                variant="sunshine"
+                onPress={() => {
+                  haptic.select();
+                  setLeft(SECONDS);
+                  setPhase("camera");
+                }}
+              />
+              <ChunkyButton title="Skip" variant="paper" onPress={close} />
             </View>
           ) : phase === "uploading" ? (
             <View />

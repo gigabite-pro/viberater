@@ -68,7 +68,7 @@ No cron is needed: expired leases and retries are handled whenever the relay pul
 **Don't run the relay against a server on the same Mac that has `IMESSAGE_ENABLED=1` in direct
 mode** — that server reads chat.db itself. In relay mode the server never starts its own watcher.
 
-## 4. Switching over (only when you decide to)
+## 4. Switching over (done Sun Dec 6 2026: see CONTEXT.md §30, incl. how to fall back to the Mac)
 
 - App: `EXPO_PUBLIC_API_URL` / `EXPO_PUBLIC_FALLBACK_API_URL` → the Vercel URL.
 - Zapier: the Stan webhook URL → `https://<project>.vercel.app/api/webhooks/stan?key=…`.

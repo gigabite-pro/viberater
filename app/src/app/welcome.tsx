@@ -2,16 +2,17 @@
 // are texted to. "No Google?" keeps the plain name + phone path as a fallback.
 import * as Linking from "expo-linking";
 import { router, useLocalSearchParams } from "expo-router";
-import * as WebBrowser from "expo-web-browser";
 import { useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Switch, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import { Avatar } from "@/components/avatar";
 import { Puck3D } from "@/components/puck3d";
-import { Body, Card, ChunkyButton, Field, Title } from "@/components/ui";
+import { offerLong } from "@viberater/shared";
+import { Body, Card, ChunkyButton, Field, OfferBadge, Title } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { choosePhoto, uploadPhoto, type PickedPhoto } from "@/lib/avatar";
+import { consentCopy, runConsent } from "@/lib/consent";
 import { haptic } from "@/lib/haptics";
 import { getSession, saveSession, updateSession } from "@/lib/session";
 import { border, color, font, radius, shadowOffset, space } from "@/theme";
@@ -27,12 +28,16 @@ function errorCopy(e: unknown): string {
   if (code === "phone_taken") return "That number’s already on Vibe-Rater. Sign in with the Google account you used.";
   if (code === "network" || code === "timeout") return "Can’t reach the Vibe-Rater server. Same network as the Mac?";
   if (code === "google_not_connected") return "Google didn’t finish connecting. Give it another go?";
+  if (code.startsWith("consent:")) return code.slice("consent:".length);
+  if (code === "google_reauth") return "Google needs a fresh sign-in. Tap Continue with Google again.";
   return "Something broke on our end. Try again?";
 }
 
 export default function Welcome() {
   const { creator } = useLocalSearchParams<{ creator?: string }>();
   const [stage, setStage] = useState<Stage>("start");
+  // "maya" -> "Maya" for the offer line ("Join Maya's community on Vibe-Rater…").
+  const creatorFirst = creator ? creator.replace(/^@/, "").charAt(0).toUpperCase() + creator.replace(/^@/, "").slice(1) : null;
   // Fan (meet people) or creator (run a community). Picked first; switchable later on Me.
   const [role, setRole] = useState<"fan" | "creator" | null>(null);
   const [via, setVia] = useState<Via>("google");
@@ -63,16 +68,9 @@ export default function Welcome() {
       const returnUrl = Linking.createURL("welcome");
       const link = await api.googleLink(returnUrl, "gmail");
       if (link.redirectUrl && !link.alreadyConnected) {
-        await WebBrowser.openAuthSessionAsync(link.redirectUrl, returnUrl);
-        for (let i = 0; i < 6; i++) {
-          if ((await api.googleStatus()).connected.gmail) {
-            setGmail("done");
-            haptic.success();
-            return;
-          }
-          await sleep(1000);
-        }
-        setGmail("skipped");
+        const out = await runConsent(link.redirectUrl, returnUrl, async () => (await api.googleStatus()).detail?.gmail);
+        setGmail(out.ok ? "done" : "skipped");
+        if (out.ok) haptic.success();
         return;
       }
       setGmail(link.alreadyConnected ? "done" : "skipped");
@@ -101,11 +99,14 @@ export default function Welcome() {
         setStage("details");
         return;
       }
-      if (link.redirectUrl) await WebBrowser.openAuthSessionAsync(link.redirectUrl, returnUrl);
+      if (link.redirectUrl) {
+        const out = await runConsent(link.redirectUrl, returnUrl, async () => (await api.googleStatus()).detail?.calendar);
+        if (!out.ok) throw new ApiError(0, `consent:${consentCopy("Google", out.why)}`);
+      }
 
-      // 3. Identity from Google (Composio can take a moment to mark the connection active).
+      // 3. Identity from Google (the connection is active; retry a beat if Composio lags).
       let done = null;
-      for (let i = 0; i < 8 && !done; i++) {
+      for (let i = 0; i < 4 && !done; i++) {
         const r = await api.googleComplete();
         if (r.status === "ok") done = r;
         else await sleep(1500);
@@ -138,11 +139,7 @@ export default function Welcome() {
       try {
         const yt = await api.syncConnect("youtube", returnUrl);
         if (yt.redirectUrl && !yt.alreadyConnected) {
-          await WebBrowser.openAuthSessionAsync(yt.redirectUrl, returnUrl);
-          for (let i = 0; i < 6; i++) {
-            if ((await api.syncStatus()).connected.youtube) break;
-            await sleep(1000);
-          }
+          await runConsent(yt.redirectUrl, returnUrl, async () => (await api.syncStatus()).detail?.youtube);
         }
       } catch {
         // Not fatal: YouTube can still be connected from the sync screen.
@@ -208,6 +205,10 @@ export default function Welcome() {
                 sub="Bump phones, find who shares your vibe at events, get vouched in."
                 onPress={() => setRole("fan")}
               />
+              <View style={{ gap: space(2), marginTop: -space(2) }}>
+                <OfferBadge />
+                <Body muted style={{ fontSize: 14 }}>{offerLong(creatorFirst)}</Body>
+              </View>
               <RoleCard
                 emoji="★"
                 title="I’m a creator"
@@ -215,6 +216,7 @@ export default function Welcome() {
                 onPress={() => setRole("creator")}
               />
               {creator ? <Body muted style={{ textAlign: "center" }}>Vibe Pass from @{creator}</Body> : null}
+              {error ? <Text style={{ fontFamily: font.bold, color: color.tomatoDeep, fontSize: 15, textAlign: "center" }}>{error}</Text> : null}
             </>
           ) : stage === "start" ? (
             <>
@@ -229,6 +231,14 @@ export default function Welcome() {
                     : "Bump phones with someone new. See who they know that you’d actually click with. Get vouched in."}
                 </Body>
               </View>
+              {role === "fan" ? (
+                <Card bg={color.sunshine}>
+                  <View style={{ gap: space(2) }}>
+                    <OfferBadge style={{ backgroundColor: color.white }} />
+                    <Text style={{ fontFamily: font.black, fontSize: 18, color: color.ink }}>{offerLong(creatorFirst)}</Text>
+                  </View>
+                </Card>
+              ) : null}
               {error ? <Text style={{ fontFamily: font.bold, color: color.tomatoDeep, fontSize: 15 }}>{error}</Text> : null}
               <GoogleButton onPress={continueWithGoogle} loading={loading} />
               <Body muted style={{ fontSize: 13, textAlign: "center" }}>

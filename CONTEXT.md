@@ -646,3 +646,110 @@ The copy button is `web/app/creator/CopyButton.tsx`.
 - **Deploy:** step by step in `DEPLOY.md` (env var list, Supabase pooler notes, Vercel deployment protection vs the relay, what in-memory state doesn't survive multiple instances). To turn it on: Vercel `SMS_TRANSPORT=relay` + `RELAY_TOKEN`, Mac `relay.env` with the same token + the Vercel URL, run `scripts/imessage-relay.command`, check `/api/relay/health`.
 - **Deployed (Sat ~9:40pm ET, user-approved): https://viberater-three.vercel.app** — Vercel project `viberater` (gigabitepros-projects, root directory `web`, Node 22 via `engines` in `web/package.json`), production, `SMS_TRANSPORT=relay`. Env: the 21 names in DEPLOY.md (`DATABASE_URL` = Supabase transaction pooler) + `PUBLIC_URL`. Before the deploy, Supabase got migrations 0014–0019 and `db-copy local-to-cloud` (46 users). Checks: `/api/relay/health` 401 without/with a wrong token, `ok:true` with a dry-run relay; `/api/stage/*`, `/get`, `/stage` 200 (~0.2 s); `/api/dev/{db,reply,imessage}` 404. Redeploy from the repo root with `npx vercel@56.2.1 deploy --prod` (the global CLI 41 is too old for Vercel's API); `.vercelignore` uploads only `web/`, `shared/` and the root package files (never `.env*`). Nothing points at it yet: the app, Zapier and the demo still use the Mac on :3000.
 - **The Mac's relay config is ready** in `~/.viberater-relay/relay.env` (URL + token, mode 600). **Don't start `scripts/imessage-relay.command` while the demo server on :3000 runs with iMessage on**: both would read chat.db and handle every reply (one against the local DB, one against the cloud). Start it when you switch over.
+
+## 30. PRODUCTION: everything on Vercel + Supabase (Sun Dec 6 ~1pm ET, user-approved)
+- **Live:** https://viberater-three.vercel.app (Vercel project `viberater`, root `web`) against the Supabase cloud DB (`CLOUD_DATABASE_URL` in `web/.env.local`; Vercel's `DATABASE_URL` is the same transaction-pooler URL). The Mac now only runs the **iMessage relay** (`scripts/imessage-relay.command` in a Terminal window; config `~/.viberater-relay/relay.env`). The local `:3000` server is stopped; the tunnel URL is dead (old texts' `/get` links pointed at it).
+- **Data:** cloud migrated to 0022 (0021 `reveal_met` + new `0022_dev_walkers`), then `db-copy local-to-cloud` right after `:3000` stopped. `npx tsx scripts/db-compare.mts` = schema diff + row counts local vs cloud (expected diffs: `entity_hash_counts` drops a zero-count row; local has an extra renamed `0018_hevy_username` migration row).
+- **Entry points:** app `EXPO_PUBLIC_API_URL` + fallback = Vercel (`app/.env.local`); Zapier "Webhooks by Zapier POST" → `/api/webhooks/stan?key=<STAN_WEBHOOK_SECRET>` (full URLs in gitignored `stan-zapier.local.txt`); projector `/stage`; creator page `/creator?key=<CREATOR_KEY>`.
+- **Vercel env:** the DEPLOY.md list, plus `PUBLIC_URL` and `PUBLIC_BASE_URL` = the Vercel URL (`PUBLIC_URL` had been empty, so text links/photo URLs fell back to localhost) and `DEMO_KEY` (new, sensitive).
+- **Demo helpers in the cloud:** `/api/dev/stand-in` and `/api/dev/find` (+ the stand-in branch of `/api/bump`) work on Vercel only with header `x-demo-key: <DEMO_KEY>` (`web/lib/demo-key.ts`, 404 otherwise; unchanged on the Mac). The app sends it on those calls from `EXPO_PUBLIC_DEMO_KEY` (gitignored). The Find walker moved from memory to the `dev_walkers` table so it works across Vercel instances. Creator dashboard, demo fans, demo crowd, pods, `/stage`, `/get` needed nothing. `/api/dev/{reply,db,imessage}` stay 404.
+- **OAuth:** no console changes. Google sign-in, Gmail, YouTube, Spotify, Strava all go through Composio (provider redirect URIs point at Composio); our bounce `/api/sync/callback` is built from `PUBLIC_BASE_URL`.
+- **Check production:** `npx tsx scripts/e2e-prod.mts [--find]` (fake +1555 people only, YES posted as the relay would, demo-key gate, stand-in bump, Find walker with `--find` (a short live event shows on /stage for a few seconds), stage routes/timings; deletes everything it created). 26/26 on Dec 6. Relay: `curl -H "Authorization: Bearer $RELAY_TOKEN" …/api/relay/health`.
+- **Redeploy:** repo root, `npx vercel@56.2.1 deploy --prod` (deploys the working tree, committed or not).
+
+### Fall back to the Mac (if Vercel/Supabase/venue Wi-Fi misbehaves)
+1. **Stop the relay first** (Ctrl-C its Terminal window): two chat.db readers = every reply handled twice.
+2. Pull the cloud's newer rows down: `npx tsx scripts/db-copy.mts cloud-to-local` (replaces local rows), check with `scripts/db-compare.mts`.
+3. Start `scripts/prod-imessage.command` from Terminal (`:3000`, iMessage direct, local DB) and a tunnel: `cloudflared tunnel --url http://localhost:3000`; put the new tunnel URL in `web/.env.local` `PUBLIC_URL` (rerun prod-imessage), in `app/.env.local` `EXPO_PUBLIC_FALLBACK_API_URL`, and in Zapier.
+4. App: delete `EXPO_PUBLIC_API_URL` from `app/.env.local` (it then uses `chin2.local:3000`, tunnel as fallback) and restart Expo (`REACT_NATIVE_PACKAGER_HOSTNAME=chin2.local npx expo start --lan --port 8081 --clear` in `app/`).
+To go back to production: stop `:3000`, `db-copy local-to-cloud`, start the relay, restore the Vercel URLs.
+
+## 31. Two-phone stage demo: Find + bump ready in one command (Sun ~12:30pm ET)
+- **Run before each demo:** `npx tsx scripts/demo-ready.mts --reset` (production; `--url http://localhost:3000` for the Mac). It calls `POST /api/dev/demo-ready` (`web/lib/demo-ready.ts`, demo key required on Vercel): a live, unpinned Maya event "HackAI x Stan meetup" until midnight Toronto (inserted directly, so no fan texts), vaibhav + Liam checked in, Liam unhidden on the projector graph, and with `--reset` everything between vaibhav and Liam forgotten (edge + photo, paired bumps, beacons, UWB tokens, stand-ins, walkers, nudges, intros), so the next bump is a brand-new match.
+- **Phone 2 = Liam, no Google:** the first screen shows "Demo phone · sign in as Liam" when the build has `EXPO_PUBLIC_DEMO_KEY`. `POST /api/dev/demo-login` always needs `x-demo-key` (on the Mac too) and only works for `DEMO_PARTNER` (default `liam`; others 403). It issues a fresh device secret, so the latest phone to tap it is Liam.
+- **Verified on production (scratch test, cleaned up with --reset):** demo login, Liam sees the event, check-in, vaibhav on Liam's radar (vibe 59, not a friend), Find ping + locate, UWB token swap, stand-in bump pairs Liam with vaibhav (~360 ms). Key guards: no key → 404, other username → 403.
+- **Phones:** new iPhone 18 Pro Max (`00008160-00123D4E3E28000A`) has Developer Mode on and the dev build (team SLH2FAXT7G profile now lists it; expires Dec 12).
+- **Aarav (Sun ~1:10pm):** the new iPhone's Google account "J" was renamed to `aarav` / Aarav, made a Maya fan (`creator_id`), and checked in. `DEMO_PARTNERS` (default `liam,aarav`) are all checked in and reset by `demo-ready`.
+
+## 32. Disconnect (Sun ~1:15pm ET)
+- People tab → tap a friend → "Disconnect from <name>" (confirm alert). `DELETE /api/connect/:id` (`web/app/api/connect/[id]/route.ts`): deletes our edge (+ bump photo and its R2 object), beacons and UWB tokens between us, and PENDING_BRIDGE intros between us; drops both 2nd-degree caches; emits `unedge` (projector refetches its graph, no ticker line). 404 `not_connected` if we weren't. Tested on production (bump → disconnect → gone from /api/graph; repeat → 404; signed out → 401).
+
+## 33. Standalone Release build on the phones: no cable, no Metro (Sun ~1:30pm ET)
+
+The dev build loads its JS from Metro (`http://chin2.local:8081`), so it dies off the cable. For the stage demo both phones run a **Release** build with the JS bundle embedded, talking straight to Vercel. Same bundle id (`app.viberater.dev`), so installing over the dev build keeps the SecureStore login.
+
+- Demo helpers no longer need `__DEV__`: the Bump tab's stand-in / simulate / "met someone" buttons, the Find screen's "▸ dev" toggle and the bump-snap failure reason show when `hasDemoKey` (`EXPO_PUBLIC_DEMO_KEY` set) is true. "Demo phone · sign in as Liam" was already on `hasDemoKey`.
+- `EXPO_PUBLIC_*` come from `app/.env.local` and are inlined at bundle time (the Xcode "Bundle React Native code and images" phase runs Expo's export with that env). Change `.env.local` → rebuild.
+
+Rebuild + reinstall (phones plugged in, or reachable over network pairing):
+```bash
+cd app/ios
+xcodebuild -workspace VibeRater.xcworkspace -scheme VibeRater -configuration Release \
+  -destination 'generic/platform=iOS' -derivedDataPath build/dd-release \
+  DEVELOPMENT_TEAM=SLH2FAXT7G -allowProvisioningUpdates build
+APP=build/dd-release/Build/Products/Release-iphoneos/VibeRater.app
+xcrun devicectl device install app --device 00008160-00123D4E3E28000A "$APP"   # iPhone 18 Pro Max (aarav)
+xcrun devicectl device install app --device 00008150-00125CA914F2401C "$APP"   # iPhone 17 Pro (vaibhav)
+```
+Back to dev build + Metro for development: rebuild Debug (`xcodebuild ... -configuration Debug -derivedDataPath build/dd`, or `npx expo run:ios --device`) and install it the same way, then start Metro from `app/` with `REACT_NATIVE_PACKAGER_HOSTNAME=chin2.local npx expo start --lan --port 8081`. The Release build ignores Metro entirely. Provisioning profile expires Dec 12: rebuild after that.
+
+## 34. The fan offer: "join → 20% off" everywhere (Sun ~2pm ET)
+
+One wording, from `shared/src/offer.ts` (the product video matches it):
+- Long `offerLong(creator)`: "Join Maya's community on Vibe-Rater and get 20% off at her event."
+- Badge `OFFER_BADGE`: "🎟️ 20% off for Vibe-Rater members"
+- SMS `offerSms(event)`: "Join on Vibe-Rater → 20% off at <event | her next meetup>"
+- Default perk `OFFER_PERK` = "20% off at the event" (lures.perk_title). `createEvent` uses it when the creator sets no perk.
+
+Perk logic: joining + checking in unlocks it (`checkIn` inserts `perk_claims`). The bump photo is the bonus: warm intro + one text per pair per event ("📸 You + Liam at … Your Vibe-Rater member perk: 20% off at …"), deduped on `edges.photo_lure_id`, so `resetPair` (which deletes the edge) re-arms it. "perks unlocked" counts now read "got 20% off".
+
+Where it shows: welcome text (offer right after the greeting, before the hook), link text, event-drop text, check-in nudge ("your 20% off is in there too"), /get (red offer card + ticket says 20% off; no-token page uses STAN_CREATOR's name), /stage header chip, the app's welcome (both role screens), Events cards (badge, ticket line, "UNLOCKED" card after check-in), bump photo card + Bump tab, creator dashboard event card. Prod: the demo lure "HackAI x Stan meetup" perk_title was changed from "20% off Maya's Vibe Pass Pro" to OFFER_PERK and its existing check-ins backfilled into perk_claims.
+
+## 35. Stanley inbound: Vibe-Rater pushes recaps INTO Stanley (Sun ~2:15pm ET, side session)
+**What's real (researched Dec 6):**
+- **Stanley MCP: REAL, and writable.** `https://xapi.getstanley.ai/mcp` returns 401 with a standard OAuth pointer. Its metadata (`https://xapi.getstanley.ai/.well-known/oauth-authorization-server`) lists:
+  - consent page `app.getstanley.ai/mcp/consent`, token endpoint `/oauth/token`
+  - PKCE S256, public clients (`none`), dynamic registration, **Client ID Metadata Documents**
+  - scopes `chat` and `publish`
+  
+  Product Hunt (Stanley for X) lists the server. It's a server Stanley *exposes*; nothing shows Stanley *consuming* someone else's MCP server. The tool list is only visible after login.
+- **Texting: REAL but per account.** iMessage/SMS/WhatsApp/Telegram are connected under Stanley → Integrations. No shared number is published; Stanley knows you by your own number/handle. So a text only lands in your Stanley if it comes from *your* number.
+- **Not found:** an email-in address (only support email), Brain sources that take a URL/RSS (unclear), Zapier/Make/n8n actions for Stanley.
+
+**Built (deployed to Vercel):**
+- **Route 1, MCP** (`web/lib/stanley-oauth.ts`):
+  - On `/creator` → "Connect Stanley (MCP)": OAuth + PKCE, scope **`chat` only** (never `publish`).
+  - Our client_id is the CIMD URL `/api/stanley/oauth/client`, so nothing is registered with Stan. `STANLEY_CLIENT_ID` overrides it if they ever refuse CIMD.
+  - Callback: `/api/stanley/oauth/callback`, which checks state + `iss`.
+  - Tokens are sealed with AES-256-GCM (key from `HASH_PEPPER`) in `stanley_links`, with auto-refresh.
+  - Push = Streamable HTTP JSON-RPC: initialize → tools/list → `pickTool` → tools/call.
+  - `pickTool`: prefers brain/memory/note tools, then chat/message tools. It never picks anything matching publish/post/schedule/delete. Text argument: message/text/content/prompt/… .
+  - Stanley's reply text is stored on `stanley_sends.reply` and shown on the dashboard.
+- **Route 2, text** (`web/lib/stanley-send.ts`): "Stanley settings" holds the number you text Stanley on.
+  - **"Text Stanley from my phone"**: an `sms:` link prefilled with the recap. The creator's own phone sends it, so it works for every creator.
+  - **"Send to Stanley now"**: goes through `sendSms` (outbox + Mac relay). Stanley sees it from the relay Mac's iMessage account, which is the user's own in the demo.
+- **Auto-recap:** `after(() => recapAfterEnd(lure))` on "End" (web page + `POST /api/creator/events/<id>`). It goes out once per event (unique index) and can be switched off.
+- **App:** `GET/POST /api/creator/stanley` (save / send / connect / disconnect; GET = status + preview + `textFromPhone`).
+  - `app/src/components/stanley-card.tsx` sits at the bottom of the creator screen.
+  - **Needs a Release rebuild** to reach the phones.
+- **What Stanley gets** (~850 chars by text; MCP adds the full briefing, ~4.4k):
+  - event totals (showed up, photos, perks)
+  - what the room was into
+  - top interests of all fans, with lift
+  - 3 post ideas
+  - up to 3 signed bump-photo links (no names; skips `stage_hidden` people; toggle "include photos")
+  - the 7-day briefing link
+  
+  Aggregates only, `MIN_SLICE` 3. Checked: 0 of 13 attendees' names/usernames/phones appear in the text.
+- **DB:** migration `0024_stanley_link.sql` (`stanley_links`, `stanley_oauth`, `stanley_sends`), applied to cloud + local. `0023_lure_cohost` was also applied to the cloud then, because the deployed working tree needs it.
+
+**Verified:**
+- dry run on prod data (Maya)
+- MCP client against our own `/api/mcp` as a stand-in: initialize + tools/list OK, `pickTool` correct, no-chat-tool path handled
+- text route with a +1555 number: saved, sent as simulated, 60 s throttle, recap once per event, auto-recap off respected; cleaned up
+- prod: client doc 200, callback 400 on bad/missing state, `/api/creator/stanley` 401 without auth, `/creator` shows the panel
+- the authorize URL lands on Stanley's real login page
+
+**Not verified:** the consent screen after login and Stanley's real tool names (needs a Stanley account); a real text to Stanley.
+
+**To connect your Stanley:** `/creator?key=…` → "Send to Stanley 📤" → **Connect Stanley (MCP)** → sign in to Stanley → approve. Or open "Stanley settings", put in the number Stanley texts you from, and Save; then use "Text Stanley from my phone" or "Send to Stanley now".

@@ -1,6 +1,7 @@
 // Bump photos: after a bump both phones get 20 seconds to snap one. Not taking it changes
 // nothing. Taking it (1) stores it on the connection, (2) makes that connection a "warm"
-// bridge for intros, and (3) at a creator event with a perk, texts both people the perk.
+// bridge for intros, and (3) at a creator event, texts both people their member perk (20% off).
+import { OFFER_PERK } from "@viberater/shared";
 import { sql, type UserRow } from "./db";
 import { firstName, HttpError } from "./http";
 import { pairToken } from "./pepper";
@@ -61,8 +62,8 @@ export async function saveBumpPhoto(me: UserRow, partnerId: string, jpegB64: str
   const bytes = Buffer.from(jpegB64, "base64");
   if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) throw new HttpError(400, "not_jpeg");
   const [lo, hi] = pair(me.id, partnerId);
-  const [prev] = await sql<{ photo_key: string | null }[]>`
-    select photo_key from edges where least(a, b) = ${lo} and greatest(a, b) = ${hi}`;
+  const [prev] = await sql<{ photo_key: string | null; photo_lure_id: string | null }[]>`
+    select photo_key, photo_lure_id from edges where least(a, b) = ${lo} and greatest(a, b) = ${hi}`;
   if (!prev) throw new HttpError(404, "not_connected");
   // R2 when configured (Postgres keeps only the key), else the bytes stay in Postgres.
   const key = r2Configured() ? `bump/${lo}_${hi}/${randomBytes(8).toString("hex")}.jpg` : null;
@@ -76,16 +77,19 @@ export async function saveBumpPhoto(me: UserRow, partnerId: string, jpegB64: str
 
   const [partner] = await sql<{ id: string; name: string; phone: string | null }[]>`select id, name, phone from users where id = ${partnerId}`;
   let perk: { title: string; url: string | null; creator: string; event: string } | null = null;
+  // The member perk (20% off) unlocks on check-in; the photo is the bonus moment: a warm
+  // intro + a text reminding both of you the perk is yours. One text per pair per event.
   if (lure?.perk_title) {
-    perk = { title: lure.perk_title, url: lure.perk_url, creator: firstName(lure.creator), event: lure.title };
+    const title = lure.perk_title === OFFER_PERK ? `20% off at ${lure.title}` : lure.perk_title;
+    perk = { title, url: lure.perk_url, creator: firstName(lure.creator), event: lure.title };
+    const firstPhotoHere = prev.photo_lure_id !== lure.id;
     for (const [who, other] of [[me, partner], [partner, me]] as const) {
-      const fresh = await sql`insert into perk_claims (lure_id, user_id) values (${lure.id}, ${who.id})
-                              on conflict do nothing returning user_id`;
-      if (!fresh.length || !who.phone) continue;
+      await sql`insert into perk_claims (lure_id, user_id) values (${lure.id}, ${who.id}) on conflict do nothing`;
+      if (!firstPhotoHere || !who.phone) continue;
       await sendSms(
         who.phone,
-        `📸 You and ${firstName(other.name)} snapped a pic at ${lure.title}! ${perk.creator} unlocked something for you: ` +
-          `${perk.title}${perk.url ? ` → ${perk.url}` : ""}`,
+        `📸 You + ${firstName(other.name)} at ${lure.title}! Saved as your warm intro. ` +
+          `Your Vibe-Rater member perk: ${title} 🎟️${perk.url ? ` → ${perk.url}` : ""}`,
       ).catch(() => {});
     }
   }

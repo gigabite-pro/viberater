@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireUser } from "@/lib/auth";
 import { sql } from "@/lib/db";
+import { artistKey, clientHash, entityId } from "@viberater/shared";
 import { demoItems } from "@/lib/demo";
 import { firstName, handler, HttpError, parseBody } from "@/lib/http";
 import { normalizePhone } from "@/lib/phone";
@@ -11,6 +12,37 @@ import { emit } from "@/lib/realtime";
 import { avatarUrl } from "@/lib/avatar";
 import { syncedCounts } from "@/lib/synced";
 import { upgradeUsername } from "@/lib/username";
+import { pepper } from "@/lib/pepper";
+
+/**
+ * Names for a server-built demo profile, index-aligned with what's STORED (not with the
+ * server's current item order, which drifts when a feed changes). Hashes are named from the
+ * demo item list plus this user's stored synced_items. Only when every stored hash has a
+ * name: if the phone uploaded something the server can't name (a typed artist, a phone-only
+ * app), this returns undefined and the phone's own list wins.
+ */
+async function demoNamesFor(userId: string, stored: string[]): Promise<string[] | undefined> {
+  if (!stored.length) return undefined;
+  const [items, rows] = await Promise.all([
+    demoItems(userId),
+    sql<{ kind: string; ext_id: string; name: string; meta: { artists?: string[] } }[]>`
+      select kind, ext_id, name, meta from synced_items where user_id = ${userId}`,
+  ]);
+  const keyed: { key: string; name: string }[] = [...items];
+  for (const r of rows) {
+    if (r.kind === "artist") keyed.push({ key: entityId.spotifyArtist(artistKey(r.name)), name: r.name });
+    if (r.kind === "channel") keyed.push({ key: entityId.youtubeChannel(r.ext_id), name: r.name });
+    const main = r.kind === "track" ? r.meta?.artists?.[0] : undefined;
+    if (main) keyed.push({ key: entityId.spotifyArtist(artistKey(main)), name: main });
+  }
+  const byHash = new Map<string, string>();
+  for (const i of keyed) {
+    const h = pepper(clientHash(i.key));
+    if (!byHash.has(h)) byHash.set(h, i.name);
+  }
+  const names = stored.map((h) => byHash.get(h));
+  return names.every((n): n is string => n !== undefined) ? names : undefined;
+}
 
 export const GET = handler(async (req: Request) => {
   const me = await requireUser(req);
@@ -27,7 +59,7 @@ export const GET = handler(async (req: Request) => {
     hasPhone: Boolean(me.phone),
     simulateExtras: row.simulate_extras,
     // Demo accounts only: names of the server-built items, in upload order (for decoding).
-    demoItemNames: row.simulate_extras ? (await demoItems(me.id)).map((i) => i.name) : undefined,
+    demoItemNames: row.simulate_extras ? await demoNamesFor(me.id, me.entity_hashes) : undefined,
     avatarUrl: row.has_avatar ? avatarUrl(me.id, row.avatar_v) : null,
     receipt: {
       vibe: row.vibe ? JSON.parse(row.vibe) : null,

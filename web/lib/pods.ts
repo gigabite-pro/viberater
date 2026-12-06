@@ -160,6 +160,7 @@ export async function myPod(me: UserRow): Promise<MyPod | null> {
       from pod_members pm join pods p on p.id = pm.pod_id join lures l on l.id = p.lure_id
      where pm.user_id = ${me.id} and l.ends_at > now()
        and p.created_at > now() - make_interval(mins => ${ACTIVE_MIN})
+       and p.ended_at is null
        and p.round = (select max(round) from pods p2 where p2.lure_id = p.lure_id)
      order by p.created_at desc limit 1`;
   if (!p) return null;
@@ -176,4 +177,13 @@ export async function myPod(me: UserRow): Promise<MyPod | null> {
     members: members.map((m) => ({ id: m.id, name: firstName(m.name), avatarUrl: avatarUrl(m.id, faces.get(m.id)?.v) })),
     startedAt: p.created_at,
   };
+}
+
+/** "End pod time": close the current round, so phones drop the pod screen on their next poll. */
+export async function endPods(lureId: string) {
+  const [lure] = await sql<{ title: string }[]>`select title from lures where id = ${lureId}`;
+  if (!lure) throw new HttpError(404, "no_such_event");
+  const ended = await sql`update pods set ended_at = now() where lure_id = ${lureId} and ended_at is null returning id`;
+  await emit("pods", { lureId, title: lure.title, ended: true });
+  return { ended: ended.length };
 }

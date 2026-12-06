@@ -4,10 +4,10 @@
 // The payload is never logged; errors carry codes, never bodies.
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import type { SyncFetchResponse, SyncedTrack } from "@viberater/shared";
+import type { SyncFetchResponse } from "@viberater/shared";
 import { requireUser } from "@/lib/auth";
 import {
-  composioConfigured, connectionStatus, fetchSpotifyArtists, fetchSpotifyTracks, fetchYoutubeChannels,
+  composioConfigured, connectionStatus, fetchSpotifyTaste, fetchYoutubeSubscriptions,
   FIXTURE_ARTISTS, FIXTURE_CHANNELS, FIXTURE_TRACKS,
 } from "@/lib/composio";
 import { handler, HttpError, parseBody } from "@/lib/http";
@@ -23,18 +23,16 @@ export const POST = handler(async (req: Request) => {
 
   let res: SyncFetchResponse;
   if (provider === "spotify") {
-    if (placeholder) {
-      res = { provider, placeholder, artists: FIXTURE_ARTISTS, tracks: FIXTURE_TRACKS };
-    } else {
-      // Songs are a bonus: if Composio's top-tracks tool fails, artists still sync.
-      const [artists, tracks] = await Promise.all([
-        fetchSpotifyArtists(me.id),
-        fetchSpotifyTracks(me.id).catch((): SyncedTrack[] => []),
-      ]);
-      res = { provider, placeholder, artists, tracks };
-    }
+    // Top artists over 4 weeks / 6 months / all time + followed + recently played (when the
+    // connection has those scopes) + top songs. Only fails if no artist list was readable.
+    res = placeholder
+      ? { provider, placeholder, artists: FIXTURE_ARTISTS, tracks: FIXTURE_TRACKS }
+      : { provider, placeholder, ...(await fetchSpotifyTaste(me.id)) };
   } else {
-    res = { provider, placeholder, channels: placeholder ? FIXTURE_CHANNELS : await fetchYoutubeChannels(me.id) };
+    // Subscriptions, paged (up to 100); shared-quota fallback to Composio's logs.
+    res = placeholder
+      ? { provider, placeholder, channels: FIXTURE_CHANNELS }
+      : { provider, placeholder, ...(await fetchYoutubeSubscriptions(me.id)) };
   }
 
   // Fixtures aren't anyone's data: only real syncs are stored.

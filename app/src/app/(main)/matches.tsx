@@ -3,7 +3,7 @@
 // they reply YES the card unblurs live (polling now; Supabase Realtime later).
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Image, Modal, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Image, Modal, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import Animated, { FadeIn, FadeInDown, LinearTransition, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withSpring, withTiming } from "react-native-reanimated";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { SecondDegreeMatch } from "@viberater/shared";
@@ -15,6 +15,7 @@ import { Puck } from "@/components/puck";
 import { FriendDetail, VouchButton } from "@/components/people-rows";
 import { Body, Card, ChunkyButton, Title } from "@/components/ui";
 import { avatarSrc } from "@/lib/avatar";
+import { api } from "@/lib/api";
 import { haptic } from "@/lib/haptics";
 import { useSession } from "@/lib/session";
 import { isRevealed, type Shared, usePeople } from "@/lib/use-people";
@@ -55,6 +56,7 @@ export default function Matches() {
   });
   const [refreshing, setRefreshing] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [disconnecting, setDisconnecting] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
 
   const list = (matches ?? []).filter((m) =>
@@ -181,6 +183,43 @@ export default function Matches() {
                   small
                   onPress={() => router.push({ pathname: "/graph", params: { focus: selFriend.id } })}
                 />
+                <Pressable
+                  disabled={disconnecting}
+                  onPress={() => {
+                    haptic.select();
+                    const them = selFriend;
+                    Alert.alert(
+                      `Disconnect from ${them.name}?`,
+                      `You’ll stop seeing each other’s people${them.photoUrl ? ", and your bump photo together is deleted" : ""}. You can bump again any time.`,
+                      [
+                        { text: "Cancel", style: "cancel" },
+                        {
+                          text: "Disconnect",
+                          style: "destructive",
+                          onPress: async () => {
+                            setDisconnecting(true);
+                            try {
+                              await api.disconnect(them.id);
+                              haptic.success();
+                              setSelectedId(null);
+                              await load();
+                            } catch {
+                              haptic.error();
+                              Alert.alert("Couldn’t disconnect", "Check your connection and try again.");
+                            } finally {
+                              setDisconnecting(false);
+                            }
+                          },
+                        },
+                      ],
+                    );
+                  }}
+                  style={{ alignSelf: "center", padding: space(2) }}
+                >
+                  <Text style={{ fontFamily: font.bold, fontSize: 14, color: color.tomatoDeep, opacity: disconnecting ? 0.5 : 1 }}>
+                    {disconnecting ? "Disconnecting…" : `Disconnect from ${selFriend.name}`}
+                  </Text>
+                </Pressable>
               </View>
             </Card>
           </Animated.View>

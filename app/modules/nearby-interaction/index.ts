@@ -26,6 +26,7 @@ export interface NIState {
   message?: string;
   cameraAssistance?: boolean;
   extendedDistance?: boolean;
+  cameraAuth?: string;
 }
 
 export interface NIConvergence {
@@ -56,6 +57,12 @@ interface NearbyInteractionNative {
   getDiscoveryToken(): Promise<string | null>;
   start(peerToken: string, options: { cameraAssistance?: boolean; extendedDistance?: boolean }): Promise<{ cameraAssistance: boolean; extendedDistance: boolean }>;
   stop(): Promise<void>;
+  /** authorized | denied | restricted | notDetermined (camera assistance needs it). */
+  cameraAuth(): string;
+  /** Prompts for camera access if not decided yet; resolves true if allowed. */
+  requestCamera(): Promise<boolean>;
+  /** Last session error (for the status line). */
+  lastError(): string | null;
   addListener<K extends keyof Events>(event: K, listener: Events[K]): EventSubscription;
 }
 

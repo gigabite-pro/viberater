@@ -1,6 +1,5 @@
 import * as Linking from "expo-linking";
 import { router, useFocusEffect } from "expo-router";
-import * as WebBrowser from "expo-web-browser";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -17,6 +16,7 @@ import {
   type SyncedArtist,
   type SyncedTrack,
   type SyncedChannel,
+  type SyncFetchDetail,
   type SyncProvider,
 } from "@viberater/shared";
 import { haptic } from "@/lib/haptics";
@@ -24,6 +24,7 @@ import { Puck } from "@/components/puck";
 import { Puck3D } from "@/components/puck3d";
 import { Body, Card, Chip, ChunkyButton, Field, Mono, Title } from "@/components/ui";
 import { api, ApiError, type ReceiptSource } from "@/lib/api";
+import { consentCopy, runConsent } from "@/lib/consent";
 import { SIMULATED_SOURCES } from "@/lib/demo-sources";
 import { getExtraSources } from "@/lib/extra-sources";
 import { loadFeed, saveFeed } from "@/lib/feed-cache";
@@ -45,8 +46,8 @@ const NEXT: Record<number, Weight | 0> = { 0: 2, 2: 3, 3: 1, 1: 0 };
 type Source =
   | { state: "idle" }
   | { state: "busy"; note: string }
-  | { state: "error"; note: string }
-  | { state: "done"; placeholder: boolean; names: string[]; songs?: string[] };
+  | { state: "error"; note: string; reconnect?: boolean }
+  | { state: "done"; placeholder: boolean; names: string[]; songs?: string[]; note?: string; upgrade?: boolean };
 
 interface Synced {
   artists: SyncedArtist[];
@@ -59,44 +60,97 @@ const SOURCE_COPY: Record<SyncProvider, { label: string; noun: string; empty: st
   youtube: { label: "YouTube", noun: "channels", empty: "Zero subscriptions. A mysterious lurker." },
 };
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Connect (OAuth in the system browser) -> wait for Composio to flip to connected -> fetch. */
-async function pullProvider(provider: SyncProvider, onNote: (note: string) => void): Promise<{ placeholder: boolean; artists?: SyncedArtist[]; tracks?: SyncedTrack[]; channels?: SyncedChannel[] }> {
+/** A consent that didn't land, with copy ready for the row. */
+class ConsentError extends Error {}
+
+type Pulled = {
+  placeholder: boolean;
+  artists?: SyncedArtist[];
+  tracks?: SyncedTrack[];
+  channels?: SyncedChannel[];
+  detail?: SyncFetchDetail;
+  fromCache?: boolean;
+};
+
+/** Connect (OAuth in the system browser) -> wait for Composio to flip to active -> fetch. */
+async function pullProvider(provider: SyncProvider, onNote: (note: string) => void, reconnect = false): Promise<Pulled> {
+  const label = SOURCE_COPY[provider].label;
   onNote("Opening the door…");
   const returnUrl = Linking.createURL("sync");
-  const link = await api.syncConnect(provider, returnUrl);
+  const link = await api.syncConnect(provider, returnUrl, reconnect);
   if (link.redirectUrl && !link.alreadyConnected) {
-    await WebBrowser.openAuthSessionAsync(link.redirectUrl, returnUrl);
-    // Whether the sheet redirected back or got swiped away, ask the server what happened.
-    onNote("Checking the handshake…");
-    let connected = false;
-    for (let i = 0; i < 8 && !connected; i++) {
-      const status = await api.syncStatus();
-      connected = status.connected[provider];
-      if (!connected) await sleep(1500);
-    }
-    if (!connected) throw new Error("not_connected");
+    onNote(`Waiting for ${label}…`);
+    const out = await runConsent(link.redirectUrl, returnUrl, async () => {
+      const s = await api.syncStatus();
+      return s.detail?.[provider] ?? { state: s.connected[provider] ? "active" : "pending" };
+    });
+    if (!out.ok) throw new ConsentError(consentCopy(label, out.why));
   }
   onNote(`Grabbing your ${SOURCE_COPY[provider].noun}…`);
   try {
     const res = await api.syncFetch(provider);
-    const out =
+    const out: Pulled =
       res.provider === "spotify"
-        ? { placeholder: res.placeholder, artists: res.artists, tracks: res.tracks ?? [] }
-        : { placeholder: res.placeholder, channels: res.channels };
+        ? { placeholder: res.placeholder, artists: res.artists, tracks: res.tracks ?? [], detail: res.detail }
+        : { placeholder: res.placeholder, channels: res.channels, detail: res.detail };
     if (!res.placeholder) void saveFeed(provider, (out.artists ?? out.channels ?? []) as SyncedArtist[]);
     return out;
   } catch (e) {
-    // Shared provider quota (Composio's managed YouTube app) or a hiccup: use this phone's
-    // last good fetch if there is one.
-    const cached = await loadFeed(provider);
+    // Shared quota or a hiccup (not a "you need to do something" error): use this account's
+    // last good fetch on this phone, if there is one.
+    const code = e instanceof ApiError ? e.code : "network";
+    const transient = /_quota$|^composio_|^network$|^timeout$|^server_error$/.test(code);
+    const cached = transient ? await loadFeed(provider) : [];
     if (cached.length) {
-      onNote("Using your last sync");
-      return provider === "spotify" ? { placeholder: false, artists: cached } : { placeholder: false, channels: cached };
+      return provider === "spotify"
+        ? { placeholder: false, artists: cached, fromCache: true }
+        : { placeholder: false, channels: cached, fromCache: true };
     }
     throw e;
   }
+}
+
+/** What went wrong, in words, and whether the fix is a fresh consent. */
+function errorFor(provider: SyncProvider, e: unknown): { note: string; reconnect?: boolean } {
+  const label = SOURCE_COPY[provider].label;
+  if (e instanceof ConsentError) return { note: e.message };
+  const code = e instanceof ApiError ? e.code : "network";
+  if (code === "spotify_not_allowlisted") {
+    return {
+      note: "Spotify needs one more step: this app is still invite-only on Spotify’s side. Ask the host to add your Spotify email, then tap again.",
+    };
+  }
+  if (code.endsWith("_quota")) return { note: `${label}’s daily limit is maxed out (it’s shared). Try after 3am, or tap chips below.` };
+  if (code.endsWith("_reauth")) return { note: `${label} needs a fresh sign-in.`, reconnect: true };
+  if (code.endsWith("_scope")) return { note: `${label} needs one more permission.`, reconnect: true };
+  if (code === "youtube_no_channel") {
+    return { note: "This Google account has no YouTube channel, so there are no subscriptions to read. Tap chips below instead." };
+  }
+  if (code === "not_connected") return { note: `${label} isn’t connected yet. Tap to try again.` };
+  if (code === "network" || code === "timeout") return { note: "Can’t reach the Vibe-Rater server. Tap to try again." };
+  return { note: `${label} ghosted us. Tap to try again.` };
+}
+
+/** One honest line on where the list came from. */
+function sourceNote(provider: SyncProvider, res: Pulled): { note?: string; upgrade?: boolean } {
+  if (res.fromCache) return { note: "From this phone’s last sync (couldn’t reach it live)" };
+  const d = res.detail;
+  if (!d) return {};
+  if (provider === "youtube") {
+    return d.fromLogs ? { note: "From your last sync: YouTube’s shared daily limit is maxed right now" } : {};
+  }
+  const ranges = [
+    d.shortTerm ? "4-week" : null,
+    d.mediumTerm ? "6-month" : null,
+    d.longTerm ? "all-time" : null,
+  ].filter(Boolean);
+  const extras = [
+    typeof d.followed === "number" && d.followed ? `${d.followed} followed` : null,
+    typeof d.recentlyPlayed === "number" && d.recentlyPlayed ? `${d.recentlyPlayed} recent plays` : null,
+  ].filter(Boolean);
+  const note = ranges.length ? `From your ${ranges.join(", ")} tops${extras.length ? ` + ${extras.join(", ")}` : ""}` : undefined;
+  return { note, upgrade: d.recentlyPlayed === "no_scope" || d.followed === "no_scope" };
 }
 
 export default function Sync() {
@@ -146,25 +200,20 @@ export default function Sync() {
     });
   }
 
-  async function connect(provider: SyncProvider) {
+  async function connect(provider: SyncProvider, reconnect = false) {
     const setSource = (src: Source) => setSources((s) => ({ ...s, [provider]: src }));
     try {
-      const res = await pullProvider(provider, (note) => setSource({ state: "busy", note }));
+      const res = await pullProvider(provider, (note) => setSource({ state: "busy", note }), reconnect);
       if (res.artists) setSynced((s) => ({ ...s, artists: res.artists ?? [], tracks: res.tracks ?? [] }));
       if (res.channels) setSynced((s) => ({ ...s, channels: res.channels ?? [] }));
       const names = (res.artists ?? res.channels ?? []).map((x) => x.name);
       const songs = res.tracks?.map((t) => (t.artists[0] ? `${t.name} (${t.artists[0]})` : t.name));
-      setSource({ state: "done", placeholder: res.placeholder, names, songs });
+      setSource({ state: "done", placeholder: res.placeholder, names, songs, ...sourceNote(provider, res) });
       haptic.success();
     } catch (e) {
-      const quota = e instanceof ApiError && e.code.endsWith("_quota");
-      setSource({
-        state: "error",
-        note: quota
-          ? `${SOURCE_COPY[provider].label}’s daily limit is maxed out (it’s shared). Try after 3am, or tap chips below.`
-          : `${SOURCE_COPY[provider].label} ghosted us. Tap to try again.`,
-      });
-      if (quota) haptic.warning();
+      const err = errorFor(provider, e);
+      setSource({ state: "error", ...err });
+      if (e instanceof ConsentError || (e instanceof ApiError && e.status !== 502)) haptic.warning();
       else haptic.error();
     }
   }
@@ -189,8 +238,7 @@ export default function Sync() {
       const returnUrl = Linking.createURL("sync");
       const link = await api.googleLink(returnUrl, "gmail");
       if (link.redirectUrl && !link.alreadyConnected) {
-        await WebBrowser.openAuthSessionAsync(link.redirectUrl, returnUrl);
-        for (let i = 0; i < 6 && !(await api.googleStatus()).connected.gmail; i++) await sleep(1000);
+        await runConsent(link.redirectUrl, returnUrl, async () => (await api.googleStatus()).detail?.gmail);
       }
       await loadReceipts();
       haptic.success();
@@ -242,7 +290,7 @@ export default function Sync() {
           ...songArtists.map((name) => ({ name })),
           ...typed.map((name) => ({ name })),
         ].slice(0, 50),
-        channels: synced.channels.map(({ name }) => ({ name })),
+        channels: synced.channels.slice(0, 50).map(({ name }) => ({ name })), // route max 50
       });
       // ...and hashed HERE before upload. Deduped by key so the rarity bonus never
       // double-counts; `items` stays index-aligned with the hashes so shared matches
@@ -251,10 +299,11 @@ export default function Sync() {
         ...synced.artists.map((a) => ({ key: entityId.spotifyArtist(artistKey(a.name)), name: a.name })),
         ...songArtists.map((n) => ({ key: entityId.spotifyArtist(artistKey(n)), name: n })),
         ...typed.map((n) => ({ key: entityId.spotifyArtist(artistKey(n)), name: n })),
-        ...synced.channels.map((c) => ({ key: entityId.youtubeChannel(c.id), name: c.name })),
         ...extra.flatMap((x) => x.items), // already namespaced: strava:club:…, film:tmdb:…
+        ...synced.channels.map((c) => ({ key: entityId.youtubeChannel(c.id), name: c.name })),
       ];
-      const unique = entities.filter((e, i) => entities.findIndex((x) => x.key === e.key) === i);
+      // The server takes at most 200 hashes; the long tail of subscriptions goes first.
+      const unique = entities.filter((e, i) => entities.findIndex((x) => x.key === e.key) === i).slice(0, 200);
       const entityHashes = unique.map((e) => clientHash(e.key));
       const picks = mergePicks(manual, modelPicks, receipts?.picks ?? [], ...extra.map((x) => x.picks));
       if (picks.length === 0) {
@@ -301,10 +350,10 @@ export default function Sync() {
           <View style={{ gap: space(3) }}>
             <Text style={{ fontFamily: font.black, fontSize: 20, color: color.ink }}>Plug in your feeds</Text>
             <Body muted style={{ fontSize: 14 }}>
-              We peek at your top artists and subscriptions once. Names get hashed on this phone; the server keeps none of it.
+              We read your top artists, songs and subscriptions. Names get hashed on this phone for matching, and the list is saved to your profile.
             </Body>
             {(["spotify", "youtube"] as const).map((p) => (
-              <SourceRow key={p} provider={p} source={sources[p]} onPress={() => connect(p)} />
+              <SourceRow key={p} provider={p} source={sources[p]} onPress={(reconnect) => connect(p, reconnect)} />
             ))}
             <ChunkyButton
               title={
@@ -394,7 +443,7 @@ export default function Sync() {
   );
 }
 
-function SourceRow({ provider, source, onPress }: { provider: SyncProvider; source: Source; onPress: () => void }) {
+function SourceRow({ provider, source, onPress }: { provider: SyncProvider; source: Source; onPress: (reconnect: boolean) => void }) {
   const copy = SOURCE_COPY[provider];
   if (source.state === "done") {
     const shown = source.names.slice(0, 3).join(", ");
@@ -403,7 +452,7 @@ function SourceRow({ provider, source, onPress }: { provider: SyncProvider; sour
       <View style={{ gap: space(1), paddingVertical: space(1) }}>
         <Text style={{ fontFamily: font.bold, fontSize: 16, color: color.ink }}>
           <Text style={{ color: color.mint }}>✓ </Text>
-          {copy.label}: {source.names.length} {copy.noun}
+          {copy.label} connected: {source.names.length} {copy.noun}
           {source.songs?.length ? ` · ${source.songs.length} songs` : ""}
         </Text>
         <Body muted style={{ fontSize: 14 }}>
@@ -415,17 +464,36 @@ function SourceRow({ provider, source, onPress }: { provider: SyncProvider; sour
             {source.songs.length > 2 ? ` +${source.songs.length - 2}` : ""}
           </Body>
         ) : null}
+        {source.note ? <Mono style={{ color: color.greyDeep, fontSize: 12 }}>{source.note}</Mono> : null}
+        {source.upgrade ? (
+          <Text
+            accessibilityRole="button"
+            onPress={() => onPress(true)}
+            style={{ fontFamily: font.bold, fontSize: 13, color: color.ink, textDecorationLine: "underline" }}
+          >
+            Add recently played + followed artists (reconnect)
+          </Text>
+        ) : null}
         {source.placeholder ? <Mono style={{ color: color.greyDeep, fontSize: 12 }}>demo mode · sample Toronto taste</Mono> : null}
       </View>
     );
   }
+  const reconnect = source.state === "error" && Boolean(source.reconnect);
   return (
     <View style={{ gap: space(1) }}>
       <ChunkyButton
-        title={source.state === "busy" ? source.note : `Connect ${copy.label}`}
+        title={
+          source.state === "busy"
+            ? source.note
+            : reconnect
+              ? `Reconnect ${copy.label}`
+              : source.state === "error"
+                ? `Try ${copy.label} again`
+                : `Connect ${copy.label}`
+        }
         variant={provider === "spotify" ? "ink" : "sunshine"}
         disabled={source.state === "busy"}
-        onPress={onPress}
+        onPress={() => onPress(reconnect)}
       />
       {source.state === "error" ? (
         <Text style={{ fontFamily: font.bold, color: color.tomatoDeep, fontSize: 14 }}>{source.note}</Text>

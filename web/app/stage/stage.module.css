@@ -7,6 +7,9 @@
   inset: 0;
   display: grid;
   grid-template-rows: auto 1fr auto;
+  /* One column, never wider than the screen: long chips shrink instead of pushing the
+     header (and its counters) off the right edge. */
+  grid-template-columns: minmax(0, 1fr);
   background: var(--paper);
   color: var(--ink);
   font-family: ui-sans-serif, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
@@ -18,12 +21,13 @@
 .header {
   display: flex;
   align-items: center;
-  gap: 1.4vw;
+  gap: 1.1vw;
   padding: 2.2vh 2.5vw 1.6vh;
 }
 .logo {
+  flex-shrink: 0;
   font-weight: 900;
-  font-size: clamp(30px, 3.6vw, 72px);
+  font-size: clamp(30px, 3.2vw, 64px);
   letter-spacing: -0.05em;
   line-height: 1;
 }
@@ -40,7 +44,7 @@
   box-shadow: 4px 4px 0 var(--ink);
   padding: 0.35em 0.9em;
   font-weight: 900;
-  font-size: clamp(14px, 1.25vw, 26px);
+  font-size: clamp(13px, 1.1vw, 24px);
   text-transform: uppercase;
   letter-spacing: 0.02em;
   white-space: nowrap;
@@ -48,13 +52,45 @@
 .liveChip {
   background: var(--ink);
   color: var(--paper);
+  flex-shrink: 0;
+}
+/* The fan offer, always on screen (shared/src/offer.ts). */
+.offerChip {
+  display: inline-flex;
+  align-items: center;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  box-shadow: 4px 4px 0 var(--ink);
+  padding: 0.35em 0.9em;
+  font-weight: 900;
+  font-size: clamp(13px, 1.1vw, 24px);
+  white-space: nowrap;
+  background: var(--tomato);
+  color: #fff;
+  gap: 0.45em;
+  flex-shrink: 0; /* the offer is always shown in full; the event title gives way first */
+}
+.chipText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chipCount {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.ticket {
+  width: 1.15em;
+  height: 1.15em;
+  flex-shrink: 0;
 }
 .eventChip {
   background: var(--sun);
   text-transform: none;
-  max-width: 30vw;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* Shrinks before anything else; the title gets the "…", the count stays readable. */
+  flex: 0 1 auto;
+  min-width: 0;
 }
 .dot,
 .dotOff {
@@ -76,15 +112,16 @@
 .counters {
   margin-left: auto;
   display: flex;
-  gap: 1.2vw;
+  gap: 0.8vw;
+  flex-shrink: 0; /* never pushed off the right edge */
 }
 .counter {
-  min-width: 8.5vw;
+  min-width: 6.8vw;
   border: 2px solid var(--ink);
   border-radius: 16px;
   box-shadow: 4px 4px 0 var(--ink);
   background: #fff;
-  padding: 0.6vh 1.1vw 0.8vh;
+  padding: 0.6vh 0.9vw 0.8vh;
   text-align: center;
 }
 .counterHot {

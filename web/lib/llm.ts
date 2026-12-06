@@ -102,10 +102,10 @@ const INTEREST_LIST = INTERESTS.filter((i) => i.category !== "irl")
 
 /** Maps the long tail (channels, unmapped artists) onto the fixed interest list. */
 export async function extractInterests(input: InterestsRequest): Promise<InterestPick[]> {
-  const artists = input.artists.slice(0, 30).map((a) =>
+  const artists = input.artists.slice(0, 40).map((a) =>
     a.genres?.length ? `${a.name} (${a.genres.slice(0, 3).join(", ")})` : a.name,
   );
-  const channels = input.channels.slice(0, 30).map((c) => c.name);
+  const channels = input.channels.slice(0, 50).map((c) => c.name);
   if (artists.length === 0 && channels.length === 0) return [];
 
   const out = await structured(

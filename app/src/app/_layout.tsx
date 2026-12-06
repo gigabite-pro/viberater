@@ -10,6 +10,7 @@ import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
+import { ProfileSync } from "@/components/profile-sync";
 import { UwbResponder } from "@/components/uwb-responder";
 import { loadSession } from "@/lib/session";
 import { color } from "@/theme";
@@ -51,6 +52,7 @@ export default function RootLayout() {
         <Stack.Screen name="graph" options={{ presentation: "fullScreenModal", animation: "fade_from_bottom" }} />
         <Stack.Screen name="find/[id]" options={{ presentation: "fullScreenModal" }} />
       </Stack>
+      <ProfileSync />
       <UwbResponder />
     </>
   );

@@ -30,8 +30,9 @@ export const POST = handler(async (req: Request) => {
   if (partnerId) {
     const [p] = await sql<{ name: string }[]>`select name from users where id = ${partnerId}`;
     await emit("edge", { a: me.id, aName: firstName(me.name), b: partnerId, bName: firstName(p.name), source: "bump" }, [me.id, partnerId]);
-  } else if (!process.env.VERCEL) {
-    // One-phone testing: an armed stand-in bumps back right now (same scope and place).
+  } else {
+    // One-phone testing: an armed stand-in bumps back right now (same scope and place). Arming
+    // needs the demo key on Vercel (/api/dev/stand-in), so this is one cheap delete otherwise.
     const [stand] = await sql<{ partner_id: string }[]>`
       delete from bump_standins where user_id = ${me.id} and until > now() returning partner_id`;
     if (stand) {

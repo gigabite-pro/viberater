@@ -2,7 +2,7 @@
 // Supabase is configured, is broadcast over Realtime on "stage" and per-user topics.
 import { sql } from "./db";
 
-export type EventKind = "user_joined" | "profile" | "edge" | "intro_requested" | "unblur" | "declined" | "sms" | "lure" | "checkin" | "pods";
+export type EventKind = "user_joined" | "profile" | "edge" | "unedge" | "intro_requested" | "unblur" | "declined" | "sms" | "lure" | "checkin" | "pods";
 
 export async function emit(kind: EventKind, payload: Record<string, unknown>, userIds: string[] = []) {
   const [row] = await sql<{ id: number; created_at: Date }[]>`

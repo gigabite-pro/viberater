@@ -7,3 +7,4 @@ export * from "./opener";
 export * from "./types";
 export * from "./sync";
 export * from "./demo";
+export * from "./offer";
