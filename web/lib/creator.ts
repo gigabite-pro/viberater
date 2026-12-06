@@ -18,9 +18,7 @@ export async function ownLure(me: UserRow, lureId: string) {
 
 export async function creatorOverview(me: UserRow) {
   const [{ fans }] = await sql<{ fans: number }[]>`
-    select count(distinct u.id)::int as fans from users u
-     where u.id <> ${me.id} and (u.creator_id = ${me.id}
-        or exists (select 1 from edges e where (e.a = u.id and e.b = ${me.id}) or (e.b = u.id and e.a = ${me.id})))`;
+    select count(*)::int as fans from fans_of(${me.id}) f where f.id <> ${me.id}`;
   const events = await sql<{
     id: string; title: string; place: string | null; starts_at: Date; ends_at: Date; pinned: boolean;
     here: number; going: number; perk_title: string | null; perk_url: string | null; photos: number; claims: number; pod_round: number | null;

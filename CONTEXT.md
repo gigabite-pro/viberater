@@ -565,6 +565,7 @@ Client Components" (the inline `"use server"` form actions in `web/app/creator/p
 - **First screen:** two choices, "👋 I'm here to meet people" / "★ I'm a creator", then the same Google sign-in. Creator: `PATCH /api/me {isCreator:true}` + `session.mode = "creator"` → `/creator`. Me tab has a Fan / Creator switch; the creator screen has "Fan mode". `index.tsx` routes by `session.mode`.
 - **Creator dashboard** (`app/src/app/creator.tsx`, API `web/app/api/creator/**`, `web/lib/creator.ts`; creator-only, and only your own events): fan count + "Load demo fans" (seed people become your fans, demo helper), live events with stats (here / going / 📸 / perks / pod round) and "🎨 Pod time!", "Add demo crowd", "End"; "Drop a Vibe Lure" form (title, place, start, length, Stan-HQ pin, photo perk + link) that texts all your fans; Audience DNA (top interests + 3 Stan product ideas).
 - Your own account is the creator. Stan leads still go to `STAN_CREATOR` (Maya) unless you change that env var to your username.
+- **Fans = people who came in through you:** `fans_of()` (migration 0017) is `creator_id = you` or a `stan` edge pointing at you. Bump/calendar friends are not fans (they were being counted, texted about events and fed into DNA).
 - **Fix:** "Add your face" on the Me card flipped the card instead of opening the photo picker: hit-testing used `locationX/Y`, which is relative to the touched child. Now page coords minus the card's window origin; tapping the empty photo window also opens the picker.
 
 ## 27. Stanley integration (Sat night, side session)
