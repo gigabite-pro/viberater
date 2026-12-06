@@ -135,6 +135,7 @@
   overflow: hidden;
 }
 .legend {
+  pointer-events: none;
   position: absolute;
   left: 1.2vw;
   bottom: 1.4vh;
@@ -191,6 +192,7 @@
 .empty {
   position: absolute;
   inset: 0;
+  pointer-events: none;
   display: grid;
   place-items: center;
   font-weight: 900;
@@ -199,14 +201,53 @@
 }
 
 /* ---------------------------------------------------------------- ticker */
+.tickerWrap {
+  position: relative;
+  min-height: 0;
+  display: flex;
+}
 .ticker {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 1.5vh;
   min-height: 0;
-  overflow: hidden;
-  padding: 0 8px 8px 0;
-  mask-image: linear-gradient(to bottom, #000 70%, transparent);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 10px 48px 0;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+  scrollbar-width: thin;
+  scrollbar-color: var(--ink) transparent;
+}
+.ticker::-webkit-scrollbar {
+  width: 8px;
+}
+.ticker::-webkit-scrollbar-thumb {
+  background: var(--ink);
+  border-radius: 8px;
+}
+.clickable {
+  cursor: pointer;
+}
+.clickable:hover {
+  transform: translate(-2px, -2px);
+  box-shadow: 6px 6px 0 var(--ink);
+}
+.newPill {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  box-shadow: 3px 3px 0 var(--ink);
+  background: var(--tomato);
+  color: var(--paper);
+  font: 900 clamp(13px, 1vw, 20px) / 1 system-ui, sans-serif;
+  padding: 0.5em 1em;
+  cursor: pointer;
+  animation: slideIn 0.4s cubic-bezier(0.2, 1.4, 0.4, 1);
 }
 .tickerEmpty {
   font-weight: 800;
@@ -470,4 +511,139 @@
   width: clamp(220px, 26vw, 520px);
   aspect-ratio: 1;
   object-fit: cover;
+}
+
+/* ---------------------------------------------------------------- graph controls */
+.zoomCtl {
+  position: absolute;
+  left: 1.2vw;
+  top: 1.4vh;
+  display: flex;
+  gap: 8px;
+}
+.zoomCtl button {
+  min-width: 2.2em;
+  height: 2.2em;
+  padding: 0 0.7em;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  box-shadow: 3px 3px 0 var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  font: 900 clamp(14px, 1vw, 20px) / 1 system-ui, sans-serif;
+  cursor: pointer;
+}
+.zoomCtl button:active {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 var(--ink);
+}
+.detail {
+  position: absolute;
+  top: 1.4vh;
+  right: 1.2vw;
+  width: clamp(240px, 19vw, 380px);
+  max-height: calc(100% - 2.8vh - 3.4em);
+  overflow-y: auto;
+  border: 2px solid var(--ink);
+  border-radius: 18px;
+  box-shadow: 5px 5px 0 var(--ink);
+  background: var(--paper);
+  padding: 1em 1.1em;
+  font-size: clamp(13px, 0.95vw, 19px);
+  animation: slideIn 0.35s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+.detailClose {
+  position: absolute;
+  top: 0.5em;
+  right: 0.6em;
+  border: none;
+  background: none;
+  font: 900 1.6em / 1 system-ui, sans-serif;
+  cursor: pointer;
+  color: var(--ink);
+}
+.detailName {
+  font-weight: 900;
+  font-size: 2em;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  padding-right: 1em;
+}
+.detailBadge {
+  display: block;
+  width: fit-content;
+  font-size: 0.4em;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: var(--tomato);
+  color: var(--paper);
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  padding: 0.25em 0.7em;
+  margin-bottom: 0.4em;
+}
+.detailTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4em;
+  margin-top: 0.7em;
+}
+.detailTags span {
+  background: var(--sun);
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  padding: 0.15em 0.65em;
+  font-weight: 800;
+  font-size: 0.85em;
+}
+.detailStats {
+  margin: 0.8em 0 0.4em;
+  font-weight: 700;
+}
+.detailStats b {
+  font-weight: 900;
+  color: var(--tomato);
+}
+.detailList {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.detailList button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  border: none;
+  background: none;
+  padding: 0.3em 0.35em;
+  border-radius: 8px;
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+  text-align: left;
+}
+.detailList button:hover {
+  background: #fff;
+}
+.detailList b {
+  font-weight: 900;
+}
+.detailList small {
+  margin-left: auto;
+  font-weight: 800;
+  font-size: 0.75em;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  opacity: 0.55;
+}
+.detailIcon {
+  width: 1.4em;
+  text-align: center;
+}
+.detailMore {
+  margin-top: 0.3em;
+  font-weight: 800;
+  opacity: 0.55;
 }

@@ -16,6 +16,8 @@ export type TickerItem = {
   smsCount?: number;
   /** Texts that went out right after this action (shown as a badge, never their content). */
   texts?: number;
+  /** People this line is about: tapping it selects the first one on the graph. */
+  ids?: string[];
 };
 
 export type Flourish = {

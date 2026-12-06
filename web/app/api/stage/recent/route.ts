@@ -1,6 +1,6 @@
 // GET /api/stage/recent — boot data for the projector: the newest event id (so /stage starts
-// polling /api/stage/feed from "now" instead of replaying history), the last few events for the
-// ticker, lure titles (checkin events only carry a lureId) and the event happening right now.
+// polling /api/stage/feed from "now" instead of replaying history), the last 150 events for the
+// (scrollable) ticker, lure titles (checkin events only carry a lureId) and the event happening right now.
 // Read-only. SMS payloads are reduced to the channel: the projector never shows texts or numbers.
 import { NextResponse } from "next/server";
 import { sql } from "@/lib/db";
@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 export const GET = handler(async () => {
   const [events, lures, [live]] = await Promise.all([
     sql<{ id: number; kind: string; payload: Record<string, unknown>; created_at: Date }[]>`
-      select id, kind, payload, created_at from events order by id desc limit 40`,
+      select id, kind, payload, created_at from events order by id desc limit 150`,
     sql<{ id: string; title: string }[]>`select id, title from lures order by created_at desc limit 200`,
     sql<{ id: string; title: string; place: string | null; here: number }[]>`
       select l.id, l.title, l.place, (select count(*)::int from checkins k where k.lure_id = l.id) as here

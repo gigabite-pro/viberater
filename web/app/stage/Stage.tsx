@@ -15,7 +15,7 @@ type Photo = { key: string; names: string; event: string | null; url: string | n
 const POLL_MS = 1500;
 const GRAPH_MS = 8000;
 const FLOURISH_MS = 4600;
-const MAX_ITEMS = 9;
+const MAX_ITEMS = 150;
 const GRAPH_KINDS = new Set(["user_joined", "profile", "edge", "intro_requested", "unblur", "checkin"]);
 const PHOTOS_MS = 4000;
 
@@ -48,6 +48,9 @@ export default function Stage() {
     photosRef.current = photos;
   }, [photos]);
   const [, setTick] = useState(0);
+  const [selectReq, setSelectReq] = useState<{ id: string; at: number } | null>(null);
+  const [unseen, setUnseen] = useState(0);
+  const tickerRef = useRef<HTMLDivElement>(null);
 
   const lastId = useRef<number | null>(null);
   const lures = useRef<Record<string, string>>({});
@@ -118,9 +121,11 @@ export default function Stage() {
         if (!d.item) continue;
         touched.push(...d.touches);
         if (d.flourish && !replay) flourishes.push(d.flourish);
-        newItems.push(d.item);
+        newItems.push(d.touches.length ? { ...d.item, ids: d.touches } : d.item);
       }
       if (newItems.length) {
+        // Scrolled down reading older lines? Keep the place and offer a "new" pill instead.
+        if (!replay && (tickerRef.current?.scrollTop ?? 0) > 40) setUnseen((u) => u + newItems.filter((i) => !i.smsCount).length);
         setItems((prev) => {
           const out = [...prev];
           for (const it of newItems) {
@@ -288,7 +293,7 @@ export default function Stage() {
 
       <main className={s.main}>
         <section className={s.graphCard}>
-          <Graph nodes={graph.nodes} links={graph.links} pulse={pulse} />
+          <Graph nodes={graph.nodes} links={graph.links} pulse={pulse} selectRequest={selectReq} />
           <div className={s.legend}>
             <span>
               <i className={s.lgCreator} /> creator
@@ -309,20 +314,37 @@ export default function Stage() {
           {graph.nodes.length === 0 ? <div className={s.empty}>Waiting for the first vibe…</div> : null}
         </section>
 
-        <section className={s.ticker}>
-          {items.length === 0 ? <div className={s.tickerEmpty}>Nothing yet. Text the keyword and watch this light up.</div> : null}
-          {items.map((it) => (
-            <article key={it.key} className={`${s.item} ${s[it.tone]}`}>
-              <div className={s.emoji}>{it.emoji}</div>
-              <div className={s.text}>
-                {it.segs.map((seg, i) => (typeof seg === "string" ? <span key={i}>{seg}</span> : <b key={i}>{seg.name}</b>))}
-                <small className={s.ago}>
-                  {ago(it.at)}
-                  {it.texts ? <span className={s.texts}>💬 {it.texts === 1 ? "a text went out" : `${it.texts} texts went out`}</span> : null}
-                </small>
-              </div>
-            </article>
-          ))}
+        <section className={s.tickerWrap}>
+          {unseen > 0 ? (
+            <button className={s.newPill} onClick={() => tickerRef.current?.scrollTo({ top: 0, behavior: "smooth" })}>
+              ↑ {unseen} new
+            </button>
+          ) : null}
+          <div
+            ref={tickerRef}
+            className={s.ticker}
+            onScroll={(e) => {
+              if (e.currentTarget.scrollTop < 20) setUnseen(0);
+            }}
+          >
+            {items.length === 0 ? <div className={s.tickerEmpty}>Nothing yet. Text the keyword and watch this light up.</div> : null}
+            {items.map((it) => (
+              <article
+                key={it.key}
+                className={`${s.item} ${s[it.tone]} ${it.ids?.length ? s.clickable : ""}`}
+                onClick={it.ids?.length ? () => setSelectReq({ id: it.ids![0], at: Date.now() }) : undefined}
+              >
+                <div className={s.emoji}>{it.emoji}</div>
+                <div className={s.text}>
+                  {it.segs.map((seg, i) => (typeof seg === "string" ? <span key={i}>{seg}</span> : <b key={i}>{seg.name}</b>))}
+                  <small className={s.ago}>
+                    {ago(it.at)}
+                    {it.texts ? <span className={s.texts}>💬 {it.texts === 1 ? "a text went out" : `${it.texts} texts went out`}</span> : null}
+                  </small>
+                </div>
+              </article>
+            ))}
+          </div>
         </section>
       </main>
 
