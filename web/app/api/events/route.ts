@@ -15,6 +15,21 @@ export const GET = handler(async (req: Request) => {
       ? (await sql<{ lure_id: string }[]>`select lure_id from checkins where user_id = ${me.id} and lure_id = any(${events.map((e) => e.id)})`).map((r) => r.lure_id)
       : [],
   );
+  const ids = events.map((e) => e.id);
+  const tickets = new Map(
+    ids.length
+      ? (await sql<{ lure_id: string; code: number }[]>`select lure_id, code from tickets where user_id = ${me.id} and lure_id = any(${ids})`).map((r) => [r.lure_id, r.code])
+      : [],
+  );
+  const going = new Map(
+    ids.length
+      ? (await sql<{ lure_id: string; n: number }[]>`
+          select lure_id, count(distinct user_id)::int as n from (
+            select lure_id, user_id from tickets where lure_id = any(${ids})
+            union all select lure_id, user_id from checkins where lure_id = any(${ids})) x
+          group by lure_id`).map((r) => [r.lure_id, r.n])
+      : [],
+  );
   const out = await Promise.all(
     events.map(async (e) => ({
       id: e.id,
@@ -25,6 +40,8 @@ export const GET = handler(async (req: Request) => {
       endsAt: e.ends_at,
       here: e.here,
       perk: e.perk_title ?? null,
+      ticket: tickets.get(e.id) ?? null,
+      going: going.get(e.id) ?? e.here,
       pinned: e.lat !== null,
       checkedIn: mine.has(e.id),
       people: mine.has(e.id) ? await radar(me, e.id) : [],

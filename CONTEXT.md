@@ -546,3 +546,12 @@ Client Components" (the inline `"use server"` form actions in `web/app/creator/p
 - pgvector HNSW only helps for "similar people anywhere" features: today similarity is always within a bounded set
   (friends of friends, one room) and uses a moving centroid, so an index wouldn't be used.
 - Partition or prune `events` (append-only log, 600k rows in the test) and `sms_log` by month.
+
+## 24. Download hook: personal teaser + ticket (Sat night)
+- **Why:** "here's an app link" isn't a reason to install. Now the Stan lead sees a specific, personal reason before installing.
+- **Form:** the Vibe Pass gets one optional custom question, "Your #1 artist or creator right now?", mapped in Zapier to a `vibe` field (also accepts `favorite`/`answer`).
+- **Server** (`web/lib/teaser.ts`): the answer becomes the same peppered artist hash the app uploads (exact matches) + up to 2 interest slugs via the LLM (6s cap). Raw text is never stored (kept in memory a day only, for wording). Added to a new lead's `entity_hashes`/`tags` (only while they have no vibe). The lead gets a numbered **ticket** to the creator's next event (`tickets`, migration 0015).
+- **Text 1:** "Hey Ana! … 3 people in Maya's crew are into Fred again.. too, and 3 of them are going to Vibe Night 👀 Your ticket #004 to Vibe Night is saved 🎟️ Reply VIBE to see who." **Text 2:** personal link `/get?t=<userId>.<hmac>`.
+- **/get?t=…** shows their blurred matches (initial + "into Fred again.." + going badge), the ticket card, and "See who · open Vibe-Rater". Invalid token = plain page.
+- **App:** Events cards show "🎟️ TICKET #004 · You're on the list" until check-in, and "N going" (tickets + check-ins).
+- Demo data: Sarah + Grace now follow Maya; Grace + Anna hold Vibe Night tickets, so "Fred again.." gives 3 matches / 3 going.

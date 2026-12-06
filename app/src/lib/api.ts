@@ -200,6 +200,10 @@ export interface VibeEvent {
   here: number;
   /** Creator perk for bumping + snapping a photo here. */
   perk?: string | null;
+  /** My ticket number (Stan leads get one saved), or null. */
+  ticket?: number | null;
+  /** People with a ticket or checked in. */
+  going?: number;
   /** Check-in only works near the place. */
   pinned: boolean;
   checkedIn: boolean;

@@ -12,6 +12,7 @@ import { emailHash } from "@/lib/pepper";
 import { normalizePhone } from "@/lib/phone";
 import { emit } from "@/lib/realtime";
 import { welcomeLead } from "@/lib/stan";
+import { answerSignals, applySignals, ensureTicket, rememberLabel } from "@/lib/teaser";
 import { withFreshUsername } from "@/lib/username";
 
 const str = (max: number) => z.string().trim().max(max).optional();
@@ -20,6 +21,8 @@ const Raw = z.object({
   name: str(60), full_name: str(60), first_name: str(40), last_name: str(40),
   phone: str(30), phone_number: str(30), phoneNumber: str(30),
   email: str(200),
+  // Optional form question: "Your #1 artist or creator right now?" (map it to `vibe` in Zapier).
+  vibe: str(120), favorite: str(120), answer: str(120),
   creator: str(40),
 });
 
@@ -59,6 +62,17 @@ export const POST = handler(async (req: Request) => {
     returning id, name, (xmax = 0) as inserted`);
   if (creator) await sql`insert into edges (a, b, source) values (${user.id}, ${creator.id}, 'stan') on conflict do nothing`;
   if (user.inserted) await emit("user_joined", { userId: user.id, name: firstName(name), via: "stan" });
+
+  // The download hook: match their answer to the creator's community, and save them a ticket.
+  const answer = b.vibe || b.favorite || b.answer;
+  if (answer) {
+    const signals = await answerSignals(answer);
+    if (signals) {
+      await applySignals(user.id, signals);
+      rememberLabel(user.id, signals.label);
+    }
+  }
+  if (creator) await ensureTicket(user.id, creator.id);
 
   const text = await welcomeLead({ id: user.id, name: user.name || name, phone }, creator?.name ?? null);
   return NextResponse.json({ ok: true, new: user.inserted, text });

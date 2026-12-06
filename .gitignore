@@ -14,3 +14,4 @@ expo-go-qr.png
 *.local.txt
 .next-prod/
 .next-load*/
+.next-test/

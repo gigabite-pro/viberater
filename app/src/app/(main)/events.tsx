@@ -190,7 +190,30 @@ export default function Events() {
                 </View>
                 <Text style={{ fontFamily: font.black, fontSize: 26, color: color.ink, letterSpacing: -0.5 }}>{e.title}</Text>
                 {e.place ? <Body>{e.place}</Body> : null}
-                <Mono>{e.here} here</Mono>
+                <Mono>
+                  {e.here} here{e.going && e.going > e.here ? ` · ${e.going} going` : ""}
+                </Mono>
+                {e.ticket && !e.checkedIn ? (
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: space(3),
+                      padding: space(3),
+                      borderRadius: radius.md,
+                      borderWidth: border,
+                      borderColor: color.ink,
+                      borderStyle: "dashed",
+                      backgroundColor: color.sunshine,
+                    }}
+                  >
+                    <Text style={{ fontSize: 30 }}>🎟️</Text>
+                    <View style={{ flex: 1 }}>
+                      <Mono style={{ fontSize: 12 }}>TICKET #{String(e.ticket).padStart(3, "0")}</Mono>
+                      <Text style={{ fontFamily: font.black, fontSize: 16, color: color.ink }}>You&apos;re on the list. Check in when you arrive.</Text>
+                    </View>
+                  </View>
+                ) : null}
                 {!e.checkedIn ? (
                   <ChunkyButton title={busy === e.id ? "Checking you in…" : "I'm here"} loading={busy === e.id} onPress={() => void checkIn(e)} />
                 ) : (
