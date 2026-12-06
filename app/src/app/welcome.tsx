@@ -33,6 +33,8 @@ function errorCopy(e: unknown): string {
 export default function Welcome() {
   const { creator } = useLocalSearchParams<{ creator?: string }>();
   const [stage, setStage] = useState<Stage>("start");
+  // Fan (meet people) or creator (run a community). Picked first; switchable later on Me.
+  const [role, setRole] = useState<"fan" | "creator" | null>(null);
   const [via, setVia] = useState<Via>("google");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -118,8 +120,15 @@ export default function Welcome() {
         onboarded: done.existing && done.onboarded,
       });
       haptic.success();
+      if (role === "creator") {
+        await api.updateMe({ isCreator: true }).catch(() => {});
+        await updateSession({ mode: "creator" });
+      } else {
+        await updateSession({ mode: "fan" });
+      }
       if (done.existing && done.onboarded) {
-        router.replace(done.hasProfile ? "/bump" : "/sync"); // signed back in
+        if (role === "creator") router.replace("/creator");
+        else router.replace(done.hasProfile ? "/bump" : "/sync"); // signed back in
         return;
       }
 
@@ -164,6 +173,13 @@ export default function Welcome() {
       }
       if (photo) await uploadPhoto(photo).catch(() => {}); // a failed photo never blocks signup
       haptic.success();
+      if (role === "creator") {
+        await api.updateMe({ isCreator: true }).catch(() => {});
+        await updateSession({ mode: "creator" });
+        router.replace("/creator");
+        return;
+      }
+      await updateSession({ mode: "fan" });
       router.replace("/people"); // "people you've met" (skips itself if nobody's found)
     } catch (e) {
       setError(errorCopy(e));
@@ -177,15 +193,40 @@ export default function Welcome() {
     <SafeAreaView style={{ flex: 1, backgroundColor: color.paper }}>
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ padding: space(6), gap: space(6) }} keyboardShouldPersistTaps="handled">
-          {stage === "start" ? (
+          {stage === "start" && role === null ? (
+            <>
+              <View style={{ alignItems: "center", marginTop: space(8) }}>
+                <Puck3D mood="idle" size={170} />
+              </View>
+              <View style={{ gap: space(2) }}>
+                <Title>Can I get your Vibe-Rater?</Title>
+                <Body muted>Which side are you on?</Body>
+              </View>
+              <RoleCard
+                emoji="👋"
+                title="I’m here to meet people"
+                sub="Bump phones, find who shares your vibe at events, get vouched in."
+                onPress={() => setRole("fan")}
+              />
+              <RoleCard
+                emoji="★"
+                title="I’m a creator"
+                sub="Run your community IRL: drop events, Pod time, perks, and see your Audience DNA."
+                onPress={() => setRole("creator")}
+              />
+              {creator ? <Body muted style={{ textAlign: "center" }}>Vibe Pass from @{creator}</Body> : null}
+            </>
+          ) : stage === "start" ? (
             <>
               <View style={{ alignItems: "center", marginTop: space(8) }}>
                 <Puck3D mood={error ? "sad" : loading ? "thinking" : "idle"} size={170} />
               </View>
               <View style={{ gap: space(2) }}>
-                <Title>Can I get your Vibe-Rater?</Title>
+                <Title>{role === "creator" ? "Bring your crew IRL." : "Can I get your Vibe-Rater?"}</Title>
                 <Body muted>
-                  Bump phones with someone new. See who they know that you’d actually click with. Get vouched in.
+                  {role === "creator"
+                    ? "Sign in, then drop events to your fans, match them in colour pods, and see what they’re into."
+                    : "Bump phones with someone new. See who they know that you’d actually click with. Get vouched in."}
                 </Body>
               </View>
               {error ? <Text style={{ fontFamily: font.bold, color: color.tomatoDeep, fontSize: 15 }}>{error}</Text> : null}
@@ -202,6 +243,11 @@ export default function Welcome() {
               >
                 <Text style={{ fontFamily: font.bold, fontSize: 15, color: color.ink, textDecorationLine: "underline" }}>
                   No Google? Use your phone instead
+                </Text>
+              </Pressable>
+              <Pressable onPress={() => setRole(null)} style={{ alignSelf: "center", padding: space(1) }}>
+                <Text style={{ fontFamily: font.bold, fontSize: 14, color: color.greyDeep }}>
+                  ← {role === "creator" ? "Actually, I’m here to meet people" : "Actually, I’m a creator"}
                 </Text>
               </Pressable>
               {creator ? <Body muted style={{ textAlign: "center" }}>Vibe Pass from @{creator}</Body> : null}
@@ -280,6 +326,31 @@ export default function Welcome() {
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
+  );
+}
+
+/** One of the two "which side are you on?" choices on the first screen. */
+function RoleCard({ emoji, title, sub, onPress }: { emoji: string; title: string; sub: string; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      onPress={() => {
+        haptic.select();
+        onPress();
+      }}
+    >
+      <Card>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>
+          <Text style={{ fontSize: 34 }}>{emoji}</Text>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={{ fontFamily: font.black, fontSize: 19, color: color.ink }}>{title}</Text>
+            <Body muted style={{ fontSize: 14 }}>{sub}</Body>
+          </View>
+          <Text style={{ fontFamily: font.black, fontSize: 22, color: color.ink }}>›</Text>
+        </View>
+      </Card>
+    </Pressable>
   );
 }
 

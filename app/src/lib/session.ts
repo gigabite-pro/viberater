@@ -16,6 +16,8 @@ export interface Session {
   onboarded?: boolean;
   /** Signed photo URL (relative to the API). Cached here so the face shows instantly. */
   avatarUrl?: string | null;
+  /** Which side of the app to open: the fan app (default) or creator mode. */
+  mode?: "fan" | "creator";
 }
 
 const KEY = "vr.session.v1";

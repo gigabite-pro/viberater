@@ -178,6 +178,39 @@ export interface BumpPerk {
   event: string;
 }
 
+export interface MyPod {
+  podId: string;
+  round: number;
+  event: string;
+  color: { key: string; name: string; hex: string; emoji: string };
+  topic: string | null;
+  members: { id: string; name: string; avatarUrl: string | null }[];
+  startedAt: string;
+}
+
+export interface CreatorEvent {
+  id: string;
+  title: string;
+  place: string | null;
+  startsAt: string;
+  endsAt: string;
+  pinned: boolean;
+  here: number;
+  going: number;
+  perkTitle: string | null;
+  perkUrl: string | null;
+  photos: number;
+  perkClaims: number;
+  podRound: number | null;
+}
+
+export interface AudienceDNA {
+  fans: number;
+  top: { slug: string; label: string; fans: number; share: number }[];
+  overlaps: { label: string; lift: number; share: number }[];
+  ideas: { name: string; format: string; price: string; why: string }[];
+}
+
 export interface RadarPerson {
   id: string;
   name: string;
@@ -228,7 +261,7 @@ export const api = {
       timeoutMs: 25_000,
     }),
   googleComplete: () => call<GoogleCompleteResponse>("/api/auth/google/complete", { method: "POST", timeoutMs: 25_000 }),
-  updateMe: (body: { name?: string; phone?: string; ig?: string; discoverable?: boolean }) =>
+  updateMe: (body: { name?: string; phone?: string; ig?: string; discoverable?: boolean; isCreator?: boolean }) =>
     call<{ ok: true; onboarded: boolean; username?: string }>("/api/me", { body, method: "PATCH" }),
   // "People you've met": calendar co-attendees who use Vibe-Rater (nothing stored until accepted).
   calendarSuggestions: () =>
@@ -246,6 +279,7 @@ export const api = {
       name: string;
       ig: string | null;
       discoverable: boolean;
+      isCreator?: boolean;
       hasPhone: boolean;
       simulateExtras?: boolean;
       /** Demo accounts only: names of the server-built items, in upload order. */
@@ -298,6 +332,15 @@ export const api = {
   // Dev, one phone: my next bump within 60s pairs with this person.
   armStandIn: (username: string) =>
     call<{ ok: true; partner: string; seconds: number }>("/api/dev/stand-in", { body: { username } }),
+  pods: () => call<{ pod: MyPod | null }>("/api/pods", { timeoutMs: 8_000 }),
+  // Creator mode (your own account as a creator).
+  creator: () => call<{ fans: number; events: CreatorEvent[] }>("/api/creator"),
+  creatorDna: () => call<{ dna: AudienceDNA | null }>("/api/creator/dna", { timeoutMs: 30_000 }),
+  creatorDemoFans: () => call<{ ok: true; added: number }>("/api/creator/demo-fans", { method: "POST" }),
+  creatorDrop: (body: { title: string; place?: string; startInMin?: number; hours?: number; pinToStanHQ?: boolean; perkTitle?: string; perkUrl?: string }) =>
+    call<{ ok: true; id: string; fans: number; texted: number }>("/api/creator/events", { body, timeoutMs: 30_000 }),
+  creatorAction: (id: string, body: { action: "pods" | "crowd" | "end" | "perk"; perkTitle?: string; perkUrl?: string }) =>
+    call<{ ok: true; pods?: number; people?: number; round?: number; added?: number }>(`/api/creator/events/${id}`, { body, timeoutMs: 30_000 }),
   events: () => call<{ events: VibeEvent[] }>("/api/events"),
   checkIn: (id: string, at?: { lat: number; lng: number }) =>
     call<{ ok: true; people: RadarPerson[] }>(`/api/events/${id}/checkin`, { body: at ?? {}, timeoutMs: 25_000 }),

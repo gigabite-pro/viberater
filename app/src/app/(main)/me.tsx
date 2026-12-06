@@ -227,6 +227,42 @@ export default function Me() {
           </Card>
         </Animated.View>
 
+        {/* Fan / creator switch */}
+        <Card>
+          <View style={{ gap: space(3) }}>
+            <Text style={{ fontFamily: font.black, fontSize: 18, color: color.ink }}>Mode</Text>
+            <View style={{ flexDirection: "row", borderWidth: border, borderColor: color.ink, borderRadius: radius.pill, overflow: "hidden" }}>
+              {(["fan", "creator"] as const).map((m) => {
+                const on = (session?.mode ?? "fan") === m;
+                return (
+                  <Pressable
+                    key={m}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: on }}
+                    onPress={async () => {
+                      if (on) return;
+                      haptic.select();
+                      if (m === "creator") {
+                        await api.updateMe({ isCreator: true }).catch(() => {});
+                        await updateSession({ mode: "creator" });
+                        router.replace("/creator");
+                      } else {
+                        await updateSession({ mode: "fan" });
+                      }
+                    }}
+                    style={{ flex: 1, paddingVertical: space(2.5), alignItems: "center", backgroundColor: on ? color.ink : color.white }}
+                  >
+                    <Text style={{ fontFamily: font.black, fontSize: 15, color: on ? color.paper : color.ink }}>
+                      {m === "fan" ? "👋 Meet people" : "★ Creator"}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Body muted style={{ fontSize: 13 }}>Creator mode lets you drop events to your fans, run Pod time and see your Audience DNA.</Body>
+          </View>
+        </Card>
+
         <Animated.View entering={FadeInDown.delay(220).springify().damping(14)} style={{ gap: space(3) }}>
           <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between" }}>
             <Text style={{ fontFamily: font.black, fontSize: 20, color: color.ink }}>Where your vibe comes from</Text>

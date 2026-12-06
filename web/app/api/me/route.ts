@@ -23,6 +23,7 @@ export const GET = handler(async (req: Request) => {
     name: me.name,
     ig: me.ig,
     discoverable: me.discoverable,
+    isCreator: me.is_creator,
     hasPhone: Boolean(me.phone),
     simulateExtras: row.simulate_extras,
     // Demo accounts only: names of the server-built items, in upload order (for decoding).
@@ -45,6 +46,8 @@ const Patch = z.object({
   phone: z.string().max(30).optional(),
   ig: z.string().trim().max(40).optional(),
   discoverable: z.boolean().optional(),
+  /** Turn creator mode on for this account (or off). */
+  isCreator: z.boolean().optional(),
 });
 
 export const PATCH = handler(async (req: Request) => {
@@ -64,6 +67,7 @@ export const PATCH = handler(async (req: Request) => {
       phone = coalesce(${phone ?? null}, phone),
       ig = coalesce(${body.ig?.replace(/^@/, "") || null}, ig),
       discoverable = coalesce(${body.discoverable ?? null}, discoverable),
+      is_creator = coalesce(${body.isCreator ?? null}, is_creator),
       onboarded = (coalesce(${phone ?? null}, phone) is not null and ${name} <> ''),
       updated_at = now()
     where id = ${me.id}

@@ -555,3 +555,70 @@ Client Components" (the inline `"use server"` form actions in `web/app/creator/p
 - **/get?t=…** shows their blurred matches (initial + "into Fred again.." + going badge), the ticket card, and "See who · open Vibe-Rater". Invalid token = plain page.
 - **App:** Events cards show "🎟️ TICKET #004 · You're on the list" until check-in, and "N going" (tickets + check-ins).
 - Demo data: Sarah + Grace now follow Maya; Grace + Anna hold Vibe Night tickets, so "Fred again.." gives 3 matches / 3 going.
+
+## 25. Vibe Pods + photo wall (Sat night)
+- **Pods** (`web/lib/pods.ts`, migration 0016): creator page → "🎨 Pod time!" on a live event groups everyone checked in into pods of ~4 by centered-cosine vibe (strangers preferred: -0.35 if already connected; real phones seed pods first so they get the best matches), gives each a colour (🟢🟡🔵🔴🟣🟠🟤⚫) and a shared-interest topic, texts real phones ("You're in the 🟢 Green pod with Ben, Jordan + Josh…"), and emits a `pods` event. A round stays active 30 min; a new tap = new round.
+- **App:** `components/pod-overlay.tsx` (Events + Bump) polls `GET /api/pods`; a new round flashes full-screen in the pod colour with members + topic, chime + haptics; "Hold up my colour" = solid colour screen to wave around. Events card shows "🎨 Your pod" with members and the same button.
+- **Projector** (`/stage`): "Pod time" ticker line + full-screen moment with colour swatches; a polaroid wall of the 12 newest bump photos along the bottom (`GET /api/stage/photos`), and a new photo gets the full-screen "📸 Photo bump" moment with the actual picture. Key `2` previews it with the newest photo.
+
+## 26. Creator mode in the app (Sat night)
+- **First screen:** two choices, "👋 I'm here to meet people" / "★ I'm a creator", then the same Google sign-in. Creator: `PATCH /api/me {isCreator:true}` + `session.mode = "creator"` → `/creator`. Me tab has a Fan / Creator switch; the creator screen has "Fan mode". `index.tsx` routes by `session.mode`.
+- **Creator dashboard** (`app/src/app/creator.tsx`, API `web/app/api/creator/**`, `web/lib/creator.ts`; creator-only, and only your own events): fan count + "Load demo fans" (seed people become your fans, demo helper), live events with stats (here / going / 📸 / perks / pod round) and "🎨 Pod time!", "Add demo crowd", "End"; "Drop a Vibe Lure" form (title, place, start, length, Stan-HQ pin, photo perk + link) that texts all your fans; Audience DNA (top interests + 3 Stan product ideas).
+- Your own account is the creator. Stan leads still go to `STAN_CREATOR` (Maya) unless you change that env var to your username.
+- **Fix:** "Add your face" on the Me card flipped the card instead of opening the photo picker: hit-testing used `locationX/Y`, which is relative to the touched child. Now page coords minus the card's window origin; tapping the empty photo window also opens the picker.
+
+## 27. Stanley integration (Sat night, side session)
+**What Stanley is (researched Dec 5 2026):** Stan's "AI Head of Content", now a separate subscription product (getstanley.ai, dashboard stanley.stan.store; $49–$3,000+/mo, not part of Stan Store's Creator / Creator Pro plans). You text it ideas (iMessage/SMS, WhatsApp, Telegram, voice notes, file attachments) and it drafts and schedules posts for X, LinkedIn, Threads and Instagram. It keeps a knowledge base called the **Brain** (pages My Human / Instructions / Strategy / Topics; folders for files, photos, skills, sources) and runs recurring jobs called **Rituals**.
+- **Can't:** no public Stan or Stanley API, no webhooks, no third-party plugins or tool definitions. Zapier "Stan" has only 4 Stan Store triggers (New Customer, New Membership, Pre-Cancellation Membership, Cancelled Membership), with 0 actions and nothing for Stanley.
+- **Can:** take pasted text or uploaded files into the Brain. Its integration list also names "Stanley MCP" but doesn't document it, so it's unknown whether Stanley can consume a remote MCP server. Ask Stan staff at the venue; if it can, point it at our MCP URL.
+- So we offer three routes: (1) **a briefing to paste or upload** (works today), (2) **a remote MCP server** (Stanley MCP if it consumes servers, or Claude / ChatGPT / Cursor today), (3) **REST + OpenAPI** for GPT actions, Zapier "API Request", n8n and similar.
+
+**Code:** `web/lib/stanley.ts` exports these (the app can reuse them):
+- `audienceVibes(creatorId)`
+- `contentIdeas(creatorId, {fresh?})`: 5 content ideas, each with format / hook / why / audience slice + share / Stan tie-in, plus Audience DNA's 3 product ideas. Uses `structured()` with a 20s race, and falls back to `templateContentIdeas`. Cached 10 min per creator, 1 min on fallback.
+- `stanleyBriefing(creatorId)`
+- `stanleyKey(creatorId)`
+- `briefingToken(creatorId)`
+
+`web/lib/audience.ts` now also exports `audienceStats` (uncached SQL aggregates). The MCP server is in `web/lib/stanley-mcp.ts`.
+
+**Endpoints:** every one except openapi.json needs `Authorization: Bearer vrk_…` (or `X-API-Key`). Keys in the query string are ignored.
+- `GET /api/stanley/audience`: fan count, 7/30-day joins, top interests (share vs app-wide, lift), surprising overlaps (+ "also into"), category mix, trending interests among the newest fans (last 7 days, or the newest third when the creator is brand new), and events (totals for tickets, check-ins, unique attendees, bump photos and perk unlocks; attendees' top interests; last 5 events with pod rounds and perk).
+- `GET /api/stanley/ideas[?fresh=1]`
+- `GET /api/stanley/briefing[?download=1]`: plain text, or a `.md` file to upload. It also accepts `?t=<briefingToken>` (read-only, 7 days, HMAC-signed) for "paste a link".
+- `GET /api/stanley/openapi.json`: public OpenAPI 3.1, contains no data.
+- `POST /api/mcp`: Bearer key. `POST /api/mcp/<vrk_key>` is the same server for clients that only take a URL. It is stateless Streamable HTTP with JSON replies, protocol versions 2024-11-05 through 2025-11-25.
+  - Tools (all read-only): `get_audience_vibes`, `get_content_ideas {fresh?}`, `get_stanley_briefing`.
+  - Resource: `vibe-rater://audience/briefing`.
+  - GET returns 405, since the server never pushes a stream.
+- Rate limit: 60 requests/min per creator, in memory.
+
+**Keys:** `vrk_<creator uuid hex>_<32 hex HMAC>`, derived from `HASH_PEPPER` (`pairToken("stanley-key-v<STANLEY_KEY_VERSION>", id, "api")`). They're stateless and per creator, valid only for an `is_creator` user, and compared in constant time. The global `CREATOR_KEY` doesn't work as one. To revoke every key, bump `STANLEY_KEY_VERSION`. There's no per-creator revoke yet; that would need a DB table.
+
+**Privacy rules:**
+- Aggregates only: counts and shares. Never a fan's id, name, username, phone, email, tags, vibe or item hashes.
+- Interest slices with fewer than 3 fans are withheld (`MIN_SLICE`).
+- Audiences under 3 tagged fans get no breakdown.
+- The trending cohort and the earlier fans each need at least 3 people.
+- The LLM sees only the same aggregates.
+
+**Creator page:** `/creator?key=…` has a new "Connect Stanley 🤖" section under Audience DNA, one per creator. It shows the 5 content-idea cards, then:
+- Step 1: Copy briefing, Download .md, or Copy 7-day link.
+- Step 2: hidden behind a `<details>` so it isn't shown on the projector. It has the vrk key, the MCP URL (with the key in the path, or the Bearer form) and a link to the OpenAPI spec.
+- A briefing preview.
+
+The copy button is `web/app/creator/CopyButton.tsx`.
+
+**How a creator connects:**
+- **Today:** Copy briefing → text it to Stanley, or Download .md → Stanley app → Brain → Sources / files.
+- **MCP:** in Claude, Settings → Connectors → Add custom connector → paste the MCP URL. ChatGPT developer-mode connectors and Cursor work the same way.
+
+**Verified (Sat night)** on a production build on :3200 against the local demo DB, Maya, 34/34 checks passing:
+- Auth: no key, garbage key, forged signature, another id with Maya's signature, key in the query string, the global CREATOR_KEY, a tampered or expired link token → all 401.
+- Privacy:
+  - The JSON has no individual-level field names.
+  - Every slice has at least 3 fans.
+  - None of Maya's 21 fans' names, usernames, phones or ids appears in the audience, ideas or briefing output.
+  - No 64-hex hashes appear in any output.
+- Ideas: 5 content + 3 product ideas from the LLM; the template fallback was checked separately.
+- MCP, with the official `@modelcontextprotocol/sdk` 1.32 client over both header and URL-key auth: initialize, tools/list, all three tools/call, resources/read, unknown tool → error, forged key → rejected, raw 401 with `WWW-Authenticate`, GET → 405.

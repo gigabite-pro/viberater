@@ -7,7 +7,7 @@
 /* eslint-disable react-hooks/refs, react-hooks/purity */
 "use no memo";
 import { Accelerometer } from "expo-sensors";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, type ComponentRef } from "react";
 import { PanResponder, Text, useWindowDimensions, View } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Pattern, RadialGradient, Rect, Stop } from "react-native-svg";
@@ -61,6 +61,13 @@ export function VibeCard(props: VibeCardProps) {
   const touching = useRef(false);
   const locked = useRef(false);
   const start = useRef({ x: 0, y: 0, t: 0 });
+  // Where the card sits on screen. nativeEvent.locationX/Y are relative to whichever child was
+  // touched (the camera icon, a label…), so hit-testing uses page coords minus this origin.
+  const root = useRef<ComponentRef<typeof View>>(null);
+  const origin = useRef({ x: 0, y: 0 });
+  const startPage = useRef({ x: 0, y: 0 });
+  const hasPhoto = useRef(Boolean(props.avatarUrl));
+  hasPhoto.current = Boolean(props.avatarUrl);
   const onInteract = useRef(props.onInteract);
   const onEditPhoto = useRef(props.onEditPhoto);
   onInteract.current = props.onInteract;
@@ -96,6 +103,10 @@ export function VibeCard(props: VibeCardProps) {
           touching.current = true;
           locked.current = false;
           start.current = { x: e.nativeEvent.locationX, y: e.nativeEvent.locationY, t: Date.now() };
+          startPage.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
+          root.current?.measureInWindow((x: number, y: number) => {
+            origin.current = { x, y };
+          });
           lift.set(withSpring(1.035, { damping: 12, stiffness: 220 }));
           haptic.tick();
         },
@@ -120,10 +131,16 @@ export function VibeCard(props: VibeCardProps) {
           ry.set(withSpring(0, SPRING_BACK));
           const tap = Math.abs(g.dx) < 8 && Math.abs(g.dy) < 8 && Date.now() - start.current.t < 350;
           if (!tap) return;
-          // Camera badge (front, bottom-right corner of the photo window) changes the photo.
-          const { x, y } = start.current;
-          const badge = { x: W - space(3.5) - 26, y: space(3.5) + 30 + photoH(W) - 26 };
-          if (!flipped.current && Math.hypot(x - badge.x, y - badge.y) < 34) {
+          // Camera badge (front, bottom-right corner of the photo window) changes the photo,
+          // and so does tapping the empty photo window ("Add your face").
+          const x = startPage.current.x - origin.current.x;
+          const y = startPage.current.y - origin.current.y;
+          const pad = space(3.5) - 1;
+          const win = { left: pad, top: pad + 30, right: pad + (W - space(7)), bottom: pad + 30 + photoH(W) };
+          const badge = { x: win.right - 8 - 20, y: win.bottom - 8 - 20 };
+          const inWindow = x >= win.left && x <= win.right && y >= win.top && y <= win.bottom;
+          if (!flipped.current && (Math.hypot(x - badge.x, y - badge.y) < 40 || (inWindow && !hasPhoto.current))) {
+            haptic.select();
             onEditPhoto.current();
             return;
           }
@@ -160,7 +177,12 @@ export function VibeCard(props: VibeCardProps) {
   }));
 
   return (
-    <View style={{ width: W + 8, height: H + 10, alignSelf: "center" }} {...pan.panHandlers}>
+    <View
+      ref={root}
+      onLayout={() => root.current?.measureInWindow((x: number, y: number) => (origin.current = { x, y }))}
+      style={{ width: W + 8, height: H + 10, alignSelf: "center" }}
+      {...pan.panHandlers}
+    >
       {/* Each face carries its own solid ink shadow, so card + shadow tilt as one chunky
           object (a separate flat shadow can't follow a 3D tilt). The back's shadow sits on
           the left because that face is turned 180°. */}
